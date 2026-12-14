@@ -27,12 +27,13 @@ echo "[1/6] javac (source/target 7, bootclasspath=android.jar)"
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 7 -target 7 \
     -bootclasspath "$ANDROID_HOME/platforms/android-34/android.jar" \
     -d build/classes \
-    src/com/kenji/simplemusic/LocalHotspot.java
+    src/com/kenji/simplemusic/LocalHotspot.java \
+    src/com/kenji/simplemusic/WifiDirectHotspot.java
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 7 -target 7 \
     -bootclasspath "$ANDROID_JAR" \
     -cp build/classes \
     -d build/classes \
-    $(ls src/com/kenji/simplemusic/*.java | grep -v LocalHotspot)
+    $(ls src/com/kenji/simplemusic/*.java | grep -v -e LocalHotspot -e WifiDirectHotspot)
 
 echo "[2/6] d8 --min-api 10"
 "$BT/d8" --min-api 10 --lib "$ANDROID_JAR" --output build/dex \
@@ -66,10 +67,10 @@ echo "[6/6] apksigner 签名（只启用 v1，Android 2.3.5 只认 v1）"
     --v2-signing-enabled false \
     --v3-signing-enabled false \
     --v4-signing-enabled false \
-    --out build/SimpleMusic-v0.10.apk \
+    --out build/SimpleMusic-v0.11.apk \
     build/aligned.apk
 
-"$BT/apksigner" verify --verbose build/SimpleMusic-v0.10.apk
-"$BT/aapt2" dump badging build/SimpleMusic-v0.10.apk | head -5
-ls -lh build/SimpleMusic-v0.10.apk
-echo "构建完成: build/SimpleMusic-v0.10.apk"
+"$BT/apksigner" verify --verbose build/SimpleMusic-v0.11.apk
+"$BT/aapt2" dump badging build/SimpleMusic-v0.11.apk | head -5
+ls -lh build/SimpleMusic-v0.11.apk
+echo "构建完成: build/SimpleMusic-v0.11.apk"
