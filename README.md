@@ -1,7 +1,9 @@
 # 简听 SimpleMusic
 
+**中文** | [English](README.en.md)
+
 为 Android 2.3.5（API 10）老手机（如 BROR S9）开发的极简本地音乐播放器。
-纯 Java、零第三方依赖、不用 AndroidX，UI 纯代码构建，APK 约 107 KB。
+纯 Java、零第三方依赖、不用 AndroidX，UI 纯代码构建，APK 约 110 KB。
 
 包名：`com.kenji.simplemusic`，minSdkVersion=10，targetSdkVersion=10。
 当前版本：v0.17（versionCode 17）。
