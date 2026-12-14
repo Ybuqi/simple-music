@@ -218,6 +218,13 @@ public class MainActivity extends Activity implements MusicService.Listener {
         statusView = makeText("正在准备…", 13, COLOR_SUB);
         statusView.setPadding(dp(10), 0, dp(6), 0);
         titleRow.addView(statusView, weightParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button updateButton = makeButton("更新", 14);
+        updateButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                new LanUpdater(MainActivity.this).showDialog();
+            }
+        });
+        titleRow.addView(updateButton);
         Button rescanButton = makeButton("重新扫描", 14);
         rescanButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {

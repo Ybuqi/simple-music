@@ -1,4 +1,4 @@
-# 简听 v0.2
+# 简听 v0.3
 
 为 Android 2.3.5（API 10）老手机（如 BROR S9）开发的极简本地音乐播放器。
 纯 Java、零第三方依赖、不用 AndroidX，UI 纯代码构建，APK 约 61 KB。
@@ -24,7 +24,7 @@
 
 ## 安装方法
 
-1. 把 `简听-v0.2.apk` 拷到手机内存卡里。
+1. 把 `简听-v0.3.apk` 拷到手机内存卡里。
 2. 手机上打开「设置 → 应用程序」，勾选「未知来源」。
 3. 用文件管理器点这个 APK 安装。
 
@@ -80,3 +80,15 @@ javac（-source 7 -target 7）→ d8 --min-api 10 → aapt2 compile/link →
 - `src/com/kenji/simplemusic/LrcParser.java` — LRC 歌词解析
 - `src/com/kenji/simplemusic/Song.java` — 歌曲模型（文件名解析、同名歌词定位）
 - `AndroidManifest.xml`、`res/drawable-*/ic_launcher.png`（图标）、`build.sh`
+
+## 局域网更新（v0.3 起）
+
+不用再拷内存卡。电脑和手机连同一 WiFi，电脑上运行（需 Python 3）：
+
+```bash
+python3 tools/serve_update.py SimpleMusic-v0.3.apk 3 0.3 "更新说明"
+```
+
+手机打开简听，点右上角「更新」，填脚本打印出的电脑地址（如 `192.168.1.10:8000`，会记住），即可检查版本、下载并调起安装。覆盖安装时系统会校验新 APK 与旧版同签名。
+
+第一次装 v0.3 也可以走局域网：电脑运行上面的脚本后，手机浏览器打开 `http://电脑IP:8000/SimpleMusic-latest.apk` 下载安装（需已开启「未知来源」）。

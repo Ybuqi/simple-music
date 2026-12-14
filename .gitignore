@@ -3,3 +3,4 @@ build/
 *.keystore
 *.idsig
 .DS_Store
+tools/update_server/
