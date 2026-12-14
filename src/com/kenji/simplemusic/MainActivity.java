@@ -643,7 +643,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { scanSongs(); }
                 });
-        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.11 · 连电脑或手机检查新版",
+        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.12 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
@@ -653,10 +653,10 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { toggleShareServer(); }
                 });
-        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.11 · 为老手机做的本地播放器",
+        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.12 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.11 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.12 · Android 2.3.5 本地音乐播放器");
                     }
                 });
         View spacer = new View(this);
@@ -991,35 +991,6 @@ public class MainActivity extends Activity implements MusicService.Listener {
             toast("分享已关闭");
             return;
         }
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            // WiFi 直连热点可自定义密码，先让用户确认/修改
-            final SharedPreferences prefs =
-                    getSharedPreferences("simplemusic", MODE_PRIVATE);
-            final android.widget.EditText input = new android.widget.EditText(this);
-            input.setText(prefs.getString("share_password", "12345678"));
-            input.setSelection(input.getText().length());
-            new AlertDialog.Builder(this)
-                    .setTitle("设置热点密码")
-                    .setMessage("热点名 DIRECT-JT，密码至少 8 位，"
-                            + "另一台手机连这个热点时输入。")
-                    .setView(input)
-                    .setPositiveButton("开启分享",
-                            new DialogInterface.OnClickListener() {
-                        public void onClick(DialogInterface dialog, int which) {
-                            String password = input.getText().toString().trim();
-                            if (password.length() < 8) {
-                                toast("密码至少 8 位");
-                                return;
-                            }
-                            prefs.edit().putString("share_password", password)
-                                    .commit();
-                            startSharing(password);
-                        }
-                    })
-                    .setNegativeButton("取消", null)
-                    .show();
-            return;
-        }
         startSharing(null);
     }
 
@@ -1043,24 +1014,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
         });
         selfTestThread.setPriority(Thread.MIN_PRIORITY);
         selfTestThread.start();
-        if (password != null) {
-            toast("正在开启热点 DIRECT-JT…");
-            if (wifiDirectHotspot == null) {
-                wifiDirectHotspot = new WifiDirectHotspot(this);
-            }
-            wifiDirectHotspot.start(password, new WifiDirectHotspot.Listener() {
-                public void onStarted(String ssid, String pwd) {
-                    showShareDialog(ssid, pwd,
-                            "对方连上热点后，地址一般填 192.168.49.1:8000。");
-                }
-                public void onFailed(int reason) {
-                    showShareDialog(null, null,
-                            "热点开启失败（原因码 " + reason + "）。"
-                            + "请确认定位开关已打开、位置权限已授予，"
-                            + "且手动开的个人热点已关闭。");
-                }
-            });
-        } else if (android.os.Build.VERSION.SDK_INT >= 26) {
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
             toast("正在开启本地热点…");
             if (localHotspot == null) {
                 localHotspot = new LocalHotspot(this);
