@@ -670,7 +670,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
             }
             boolean isCurrent = position == currentLyricIndex;
             String text = lyricLines.get(position).text;
-            t.setText(text.length() > 0 ? text : "\u00B7\u00B7\u00B7");
+            t.setText(text.length() > 0 ? text : " ");
             t.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCurrent ? 21 : 17);
             t.setTextColor(isCurrent ? COLOR_ACCENT : 0xFFCCCCCC);
             t.setTypeface(isCurrent ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -718,6 +718,14 @@ public class MainActivity extends Activity implements MusicService.Listener {
 
     private void updateLyricHighlight(int positionMs, boolean force) {
         if (lyricLines.size() == 0) {
+            return;
+        }
+        if (lyricLines.get(0).timeMs < 0) {
+            // 纯文本歌词（无时间戳）：静态展示，不高亮、不自动滚动
+            if (currentLyricIndex != -1) {
+                currentLyricIndex = -1;
+                lyricAdapter.notifyDataSetChanged();
+            }
             return;
         }
         int idx = -1;

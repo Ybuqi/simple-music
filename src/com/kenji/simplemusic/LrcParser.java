@@ -16,6 +16,7 @@ import java.util.List;
 
 /**
  * LRC 歌词解析：支持 [mm:ss]、[mm:ss.xx]、[mm:ss.xxx]、一行多个时间戳、[offset:毫秒]。
+ * 没有时间戳的纯文本歌词也认：整份按行返回，timeMs=-1，界面静态展示、手动滚动。
  * 编码先严格按 UTF-8 解码，失败则回退 GB18030 / GBK（国内老歌词文件常见）。
  */
 public class LrcParser {
@@ -53,6 +54,7 @@ public class LrcParser {
             content = content.substring(1);
         }
         long offset = 0;
+        List<Line> plain = new ArrayList<Line>();
         String[] rows = content.split("\r\n|\r|\n");
         for (int i = 0; i < rows.length; i++) {
             String row = rows[i];
@@ -77,12 +79,29 @@ public class LrcParser {
                 pos = end + 1;
             }
             if (times.size() == 0) {
+                // 无时间戳行：先按纯文本歌词收集（去掉 [ti:] 等元信息标签行）
+                String plainText = row.substring(pos).trim();
+                if (pos == 0 || plainText.length() > 0) {
+                    plain.add(new Line(-1, plainText));
+                }
                 continue;
             }
             String text = row.substring(pos).trim();
             for (int j = 0; j < times.size(); j++) {
                 result.add(new Line(times.get(j).longValue(), text));
             }
+        }
+        if (result.size() == 0) {
+            // 整份文件没有时间戳：纯文本歌词，去掉首尾空行后整份展示
+            int start = 0;
+            int end = plain.size();
+            while (start < end && plain.get(start).text.length() == 0) {
+                start++;
+            }
+            while (end > start && plain.get(end - 1).text.length() == 0) {
+                end--;
+            }
+            return new ArrayList<Line>(plain.subList(start, end));
         }
         Collections.sort(result, new Comparator<Line>() {
             public int compare(Line a, Line b) {
