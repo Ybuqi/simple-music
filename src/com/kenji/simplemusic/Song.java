@@ -1,0 +1,51 @@
+package com.kenji.simplemusic;
+
+import java.io.File;
+
+/** 一首本地歌曲。歌名/歌手由文件名解析，不做昂贵的元数据提取。 */
+public class Song {
+    public final String path;
+    public final String title;
+    public final String artist;
+
+    public Song(File file) {
+        this.path = file.getAbsolutePath();
+        String name = file.getName();
+        int dot = name.lastIndexOf('.');
+        if (dot > 0) {
+            name = name.substring(0, dot);
+        }
+        // 尝试解析 "歌手 - 歌名" 格式（也兼容全角破折号和下划线分隔的常见写法）
+        String t = name;
+        String a = "";
+        int sep = name.indexOf(" - ");
+        if (sep < 0) {
+            sep = name.indexOf(" — ");
+        }
+        if (sep > 0 && sep + 3 < name.length()) {
+            a = name.substring(0, sep).trim();
+            t = name.substring(sep + 3).trim();
+        }
+        this.title = t.length() > 0 ? t : name;
+        this.artist = a;
+    }
+
+    public String displayArtist() {
+        return artist.length() > 0 ? artist : "未知歌手";
+    }
+
+    /** 同目录同名的 .lrc 文件（也尝试 .LRC）。 */
+    public File lrcFile() {
+        int dot = path.lastIndexOf('.');
+        String base = dot > 0 ? path.substring(0, dot) : path;
+        File f = new File(base + ".lrc");
+        if (f.exists()) {
+            return f;
+        }
+        File f2 = new File(base + ".LRC");
+        if (f2.exists()) {
+            return f2;
+        }
+        return null;
+    }
+}
