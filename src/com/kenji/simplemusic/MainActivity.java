@@ -105,7 +105,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
     private LinearLayout songsPage;
     private LinearLayout playlistsPage;
     private LinearLayout detailPage;
-    private LinearLayout minePage;
+    private View minePage;
     private LinearLayout nowPlayingPage;
     private TextView songCountView;
     private LinearLayout searchBar;
@@ -577,7 +577,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFF263238, COLOR_BG}));
         detailCoverView = makeCover(74, 30);
-        detailCoverView.setText("♫");
+        detailCoverView.setText("♪");
         head.addView(detailCoverView);
         LinearLayout headText = new LinearLayout(this);
         headText.setOrientation(LinearLayout.VERTICAL);
@@ -615,8 +615,11 @@ public class MainActivity extends Activity implements MusicService.Listener {
         return page;
     }
 
-    private LinearLayout buildMinePage() {
+    private View buildMinePage() {
         LinearLayout page = pageLayout();
+        page.setLayoutParams(new android.widget.ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.VERTICAL);
         head.setPadding(dp(16), dp(20), dp(16), dp(12));
@@ -636,26 +639,30 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { openVirtualPlaylist("我喜欢", favorites); }
                 });
-        addMenuRow(page, "♫", "重新扫描", "扫描内存卡里的歌曲",
+        addMenuRow(page, "●", "重新扫描", "扫描内存卡里的歌曲",
                 new View.OnClickListener() {
                     public void onClick(View v) { scanSongs(); }
                 });
-        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.14 · 连电脑或手机检查新版",
+        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.15 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
                     }
                 });
-        addMenuRow(page, "●", "关于简听", "版本 v0.14 · 为老手机做的本地播放器",
+        addMenuRow(page, "♥", "关于简听", "版本 v0.15 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.14 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.15 · Android 2.3.5 本地音乐播放器");
                     }
                 });
-        View spacer = new View(this);
-        page.addView(spacer, weightParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        return page;
+        android.widget.ScrollView scroll =
+                new android.widget.ScrollView(this);
+        scroll.setBackgroundColor(COLOR_BG);
+        scroll.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        scroll.addView(page);
+        return scroll;
     }
 
     /** 返回副标题 TextView，方便刷新计数。 */
@@ -742,7 +749,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(0xFF181818);
-        String[] icons = {"♪", "♫", "●"};
+        String[] icons = {"♪", "★", "●"};
         String[] labels = {"歌曲", "歌单", "我的"};
         for (int i = 0; i < 3; i++) {
             final int tab = i;
@@ -875,7 +882,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
             }
         });
         actions.addView(addButton);
-        Button queueButton = makeIconButton("♫", 20);
+        Button queueButton = makeIconButton("★", 20);
         queueButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showQueueDialog(); }
         });
@@ -1271,7 +1278,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
             }
             detailNameView.setText(openPlaylist.name);
             detailCountView.setText(displaySongs.size() + " 首歌 · 本地歌单");
-            detailCoverView.setText("♫");
+            detailCoverView.setText("♪");
             detailCoverView.setBackgroundDrawable(new GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
                     new int[]{0xFF880E4F, 0xFF4A148C}));
@@ -1529,7 +1536,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 row.setPadding(dp(12), dp(9), dp(14), dp(9));
                 row.setBackgroundColor(COLOR_BG);
                 cover = makeCover(51, 21);
-                cover.setText("♫");
+                cover.setText("♪");
                 row.addView(cover);
                 LinearLayout texts = new LinearLayout(MainActivity.this);
                 texts.setOrientation(LinearLayout.VERTICAL);
