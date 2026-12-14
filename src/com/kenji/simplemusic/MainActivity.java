@@ -144,7 +144,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
     private PlayPauseView npPlayView;
     private Button modeButton;
 
-    private ShareServer shareServer;
+    private static ShareServer shareServer;
     private SongAdapter songAdapter;
     private PlaylistAdapter playlistAdapter;
     private LyricAdapter lyricAdapter;
@@ -208,9 +208,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
     }
 
     protected void onDestroy() {
-        if (shareServer != null) {
-            shareServer.stop();
-        }
+        // 分享服务不随界面销毁关闭，避免切到浏览器就被停掉；手动点关闭才停
         if (service != null) {
             service.setListener(null);
             if (!service.isPlaying() && service.getCurrentSong() == null) {
@@ -643,7 +641,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { scanSongs(); }
                 });
-        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.8 · 连电脑或手机检查新版",
+        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.9 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
@@ -653,10 +651,10 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { toggleShareServer(); }
                 });
-        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.8 · 为老手机做的本地播放器",
+        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.9 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.8 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.9 · Android 2.3.5 本地音乐播放器");
                     }
                 });
         View spacer = new View(this);
@@ -994,6 +992,20 @@ public class MainActivity extends Activity implements MusicService.Listener {
             toast("分享启动失败：没连上 WiFi 或端口被占用");
             return;
         }
+        final ShareServer server = shareServer;
+        Thread selfTestThread = new Thread(new Runnable() {
+            public void run() {
+                final String result = server.selfTest();
+                handler.post(new Runnable() {
+                    public void run() {
+                        Toast.makeText(MainActivity.this, result,
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        });
+        selfTestThread.setPriority(Thread.MIN_PRIORITY);
+        selfTestThread.start();
         java.util.List<String> all = shareServer.addresses();
         StringBuilder addrText = new StringBuilder();
         for (int i = 0; i < all.size(); i++) {

@@ -28,6 +28,8 @@ public class ShareServer {
     private ServerSocket serverSocket;
     private Thread thread;
     private volatile boolean running = false;
+    public volatile String lastError = "";
+    public volatile int requestCount = 0;
 
     public ShareServer(Context context) {
         this.context = context.getApplicationContext();
@@ -43,8 +45,11 @@ public class ShareServer {
             return address();
         }
         try {
-            serverSocket = new ServerSocket(PORT);
+            serverSocket = new ServerSocket();
+            serverSocket.setReuseAddress(true);
+            serverSocket.bind(new java.net.InetSocketAddress(PORT));
         } catch (Exception e) {
+            lastError = "启动失败：" + e;
             return null;
         }
         running = true;
@@ -52,10 +57,16 @@ public class ShareServer {
             public void run() {
                 while (running) {
                     try {
-                        Socket socket = serverSocket.accept();
-                        handle(socket);
+                        final Socket socket = serverSocket.accept();
+                        Thread worker = new Thread(new Runnable() {
+                            public void run() {
+                                handle(socket);
+                            }
+                        });
+                        worker.setPriority(Thread.MIN_PRIORITY);
+                        worker.start();
                     } catch (Exception e) {
-                        // 单个连接失败不影响服务；stop() 关闭 socket 时 accept 抛异常退出
+                        lastError = "accept 失败：" + e;
                         if (!running) {
                             break;
                         }
@@ -139,7 +150,42 @@ public class ShareServer {
         return fallback;
     }
 
+    /** 本机自检：连自己的 127.0.0.1 取 update.json，返回结果说明。 */
+    public String selfTest() {
+        Socket socket = null;
+        try {
+            socket = new Socket();
+            socket.connect(new java.net.InetSocketAddress("127.0.0.1", PORT), 3000);
+            socket.setSoTimeout(3000);
+            OutputStream out = socket.getOutputStream();
+            out.write(("GET /update.json HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                    + "Connection: close\r\n\r\n").getBytes("ISO-8859-1"));
+            out.flush();
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            char[] buf = new char[512];
+            int n;
+            while ((n = reader.read(buf)) > 0) {
+                sb.append(buf, 0, n);
+                if (sb.length() > 1024) break;
+            }
+            String response = sb.toString();
+            if (response.indexOf("versionCode") >= 0) {
+                return "自检通过（服务正常，已处理 " + requestCount + " 个请求）";
+            }
+            return "自检异常：响应=" + response.substring(0,
+                    Math.min(120, response.length()));
+        } catch (Exception e) {
+            return "自检失败：" + e + (lastError.length() > 0
+                    ? "；" + lastError : "");
+        } finally {
+            try { if (socket != null) socket.close(); } catch (Exception e) { }
+        }
+    }
+
     private void handle(Socket socket) {
+        requestCount++;
         try {
             socket.setSoTimeout(10000);
             BufferedReader reader = new BufferedReader(
@@ -169,7 +215,7 @@ public class ShareServer {
             }
             out.flush();
         } catch (Exception e) {
-            // 连接异常忽略
+            lastError = "处理请求失败：" + e;
         } finally {
             try { socket.close(); } catch (Exception e) { }
         }
