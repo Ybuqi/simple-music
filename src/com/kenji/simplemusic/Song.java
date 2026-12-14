@@ -5,8 +5,10 @@ import java.io.File;
 /** 一首本地歌曲。歌名/歌手由文件名解析，不做昂贵的元数据提取。 */
 public class Song {
     public final String path;
-    public final String title;
-    public final String artist;
+    public String title;
+    public String artist;
+    /** 时长毫秒，0 表示未知（后台提取 ID3/媒体信息后填充）。 */
+    public int durationMs = 0;
 
     public Song(File file) {
         this.path = file.getAbsolutePath();

@@ -3,16 +3,20 @@ package com.kenji.simplemusic;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
-import android.content.DialogInterface;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.media.MediaMetadataRetriever;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -36,75 +40,114 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * 「简听」主界面：歌单列表 / 歌词两个页签 + 底部播放控制。
+ * 「简听」主界面（P0 骨架改造，按原型）：
+ * 底部三页签（歌曲 / 歌单 / 我的）+ 常驻迷你播放条 + 全屏正在播放页（封面 ⇄ 歌词）。
  * 纯代码构建 UI，零第三方依赖，只用 API 10 及以下的方法，适配小屏老手机。
  */
 public class MainActivity extends Activity implements MusicService.Listener {
 
     private static final int COLOR_BG = 0xFF121212;
-    private static final int COLOR_PANEL = 0xFF1C1C1C;
+    private static final int COLOR_SURFACE = 0xFF1E1E1E;
+    private static final int COLOR_PRESSED = 0xFF2A2A2A;
+    private static final int COLOR_DIVIDER = 0xFF2E2E2E;
     private static final int COLOR_TEXT = 0xFFFFFFFF;
-    private static final int COLOR_SUB = 0xFFAAAAAA;
+    private static final int COLOR_SUB = 0xFFB3B3B3;
+    private static final int COLOR_FAINT = 0xFF757575;
     private static final int COLOR_ACCENT = 0xFFFFB300;
-    private static final int COLOR_HIGHLIGHT_BG = 0xFF263238;
+    private static final int[] COVER_COLORS = {
+            0xFF5D4037, 0xFF455A64, 0xFF33691E, 0xFF4A148C,
+            0xFF880E4F, 0xFF01579B, 0xFFBF360C, 0xFF006064
+    };
     private static final int MAX_SONGS = 5000;
     private static final int MAX_DEPTH = 10;
+
+    private static final int TAB_SONGS = 0;
+    private static final int TAB_PLAYLISTS = 1;
+    private static final int TAB_MINE = 2;
 
     private MusicService service;
     private boolean bound = false;
 
     private List<Song> songs = new ArrayList<Song>();
-    private List<Integer> filtered = new ArrayList<Integer>();
+    /** 当前列表实际展示的歌曲（全部/搜索结果/歌单详情）。 */
+    private List<Song> displaySongs = new ArrayList<Song>();
     private String query = "";
     private boolean scanning = false;
-    private boolean showingLyrics = false;
-
-    // 自定义歌单
-    private static final int TAB_SONGS = 0;
-    private static final int TAB_PLAYLISTS = 1;
-    private static final int TAB_LYRICS = 2;
     private int currentTab = TAB_SONGS;
-    private List<PlaylistStore.Playlist> playlists = new ArrayList<PlaylistStore.Playlist>();
+    private boolean nowPlayingOpen = false;
+    private boolean showingLyrics = false;
+    private boolean searchOpen = false;
+
+    private List<PlaylistStore.Playlist> playlists =
+            new ArrayList<PlaylistStore.Playlist>();
     private PlaylistStore.Playlist openPlaylist = null;
-    private Button tabPlaylistsButton;
-    private LinearLayout playlistFrame;
-    private ListView playlistListView;
-    private TextView playlistEmptyView;
-    private PlaylistAdapter playlistAdapter;
-    private LinearLayout detailHeader;
-    private TextView detailTitleView;
+    private boolean openPlaylistVirtual = false;
+    private List<String> favorites = new ArrayList<String>();
+    private List<String> recent = new ArrayList<String>();
 
     private List<LrcParser.Line> lyricLines = new ArrayList<LrcParser.Line>();
     private int currentLyricIndex = -1;
     private String lyricSongPath = null;
 
-    private TextView statusView;
+    // 页面与控件
+    private LinearLayout songsPage;
+    private LinearLayout playlistsPage;
+    private LinearLayout detailPage;
+    private LinearLayout minePage;
+    private LinearLayout nowPlayingPage;
+    private TextView songCountView;
+    private LinearLayout searchBar;
     private EditText searchView;
-    private Button tabListButton;
-    private Button tabLyricsButton;
     private ListView songListView;
+    private ListView detailListView;
+    private ListView playlistListView;
+    private TextView playlistEmptyView;
+    private TextView detailCoverView;
+    private TextView detailNameView;
+    private TextView detailCountView;
+    private TextView mineRecentSub;
+    private TextView mineFavSub;
+    private Button[] tabButtons = new Button[3];
+
+    // 迷你播放条
+    private TextView miniCoverView;
+    private TextView miniTitleView;
+    private TextView miniArtistView;
+    private PlayPauseView miniPlayView;
+    private View miniProgressFill;
+    private FrameLayout miniProgressTrack;
+
+    // 正在播放页
+    private TextView npFromView;
+    private TextView bigCoverView;
     private FrameLayout lyricsFrame;
     private ListView lyricListView;
     private TextView lyricEmptyView;
-    private TextView nowTitleView;
-    private TextView nowArtistView;
+    private TextView npTitleView;
+    private TextView npArtistView;
+    private Button likeButton;
     private SeekBar seekBar;
     private TextView curTimeView;
     private TextView totalTimeView;
-    private Button playButton;
+    private PlayPauseView npPlayView;
     private Button modeButton;
 
     private SongAdapter songAdapter;
+    private PlaylistAdapter playlistAdapter;
     private LyricAdapter lyricAdapter;
     private boolean draggingSeek = false;
-    private int tickCount = 0;
 
     private final Handler handler = new Handler();
     private final Runnable ticker = new Runnable() {
@@ -120,9 +163,8 @@ public class MainActivity extends Activity implements MusicService.Listener {
             service.setListener(MainActivity.this);
             bound = true;
             if (service.getPlaylist().size() > 0) {
-                // 从通知栏回来：沿用服务里的歌单，不重新扫描
                 songs = service.getPlaylist();
-                rebuildFilter();
+                rebuildDisplay();
                 Song cur = service.getCurrentSong();
                 if (cur != null) {
                     loadLyrics(cur);
@@ -142,6 +184,8 @@ public class MainActivity extends Activity implements MusicService.Listener {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         playlists = PlaylistStore.load(this);
+        favorites = loadPathList("favorites");
+        recent = loadPathList("recent");
         buildUi();
         Intent intent = new Intent(this, MusicService.class);
         startService(intent);
@@ -176,34 +220,29 @@ public class MainActivity extends Activity implements MusicService.Listener {
         super.onDestroy();
     }
 
-    // ---------- UI 构建 ----------
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (nowPlayingOpen) {
+                closeNowPlaying();
+                return true;
+            }
+            if (searchOpen) {
+                toggleSearch(false);
+                return true;
+            }
+            if (openPlaylist != null) {
+                closePlaylist();
+                return true;
+            }
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    // ---------- 通用小工具 ----------
 
     private int dp(int value) {
         return (int) TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics());
-    }
-
-    private Button makeButton(String text, float textSizeSp) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
-        b.setTextColor(COLOR_TEXT);
-        b.setBackgroundDrawable(buttonBackground(0xFF2A2A2A, 0xFF3D3D3D));
-        b.setPadding(dp(6), dp(10), dp(6), dp(10));
-        return b;
-    }
-
-    private StateListDrawable buttonBackground(int normal, int pressed) {
-        GradientDrawable n = new GradientDrawable();
-        n.setColor(normal);
-        n.setCornerRadius(dp(6));
-        GradientDrawable p = new GradientDrawable();
-        p.setColor(pressed);
-        p.setCornerRadius(dp(6));
-        StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_pressed}, p);
-        s.addState(new int[]{}, n);
-        return s;
     }
 
     private TextView makeText(String text, float sizeSp, int color) {
@@ -214,244 +253,637 @@ public class MainActivity extends Activity implements MusicService.Listener {
         return t;
     }
 
-    private LinearLayout.LayoutParams weightParams(int width, int height, float weight) {
-        return new LinearLayout.LayoutParams(width, height, weight);
+    private LinearLayout.LayoutParams weightParams(int w, int h, float weight) {
+        return new LinearLayout.LayoutParams(w, h, weight);
+    }
+
+    private LinearLayout.LayoutParams matchWrap() {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private GradientDrawable rounded(int color, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radiusDp));
+        return d;
+    }
+
+    private StateListDrawable buttonBackground(int normal, int pressed, int radiusDp) {
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_pressed}, rounded(pressed, radiusDp));
+        s.addState(new int[]{}, rounded(normal, radiusDp));
+        return s;
+    }
+
+    private Button makeButton(String text, float sizeSp) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
+        b.setTextColor(COLOR_TEXT);
+        b.setBackgroundDrawable(buttonBackground(COLOR_PRESSED, 0xFF3D3D3D, 8));
+        b.setPadding(dp(8), dp(9), dp(8), dp(9));
+        return b;
+    }
+
+    private Button makeIconButton(String text, float sizeSp) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
+        b.setTextColor(0xFFDDDDDD);
+        b.setBackgroundDrawable(buttonBackground(Color.TRANSPARENT, COLOR_PRESSED, 20));
+        b.setPadding(dp(6), dp(6), dp(6), dp(6));
+        return b;
+    }
+
+    private int coverColor(Song song) {
+        String key = song.artist.length() > 0 ? song.artist : song.title;
+        int hash = 0;
+        for (int i = 0; i < key.length(); i++) {
+            hash = hash * 31 + key.charAt(i);
+        }
+        return COVER_COLORS[Math.abs(hash) % COVER_COLORS.length];
+    }
+
+    private String coverLetter(Song song) {
+        String key = song.artist.length() > 0 ? song.artist : song.title;
+        return key.length() > 0 ? key.substring(0, 1) : "♪";
+    }
+
+    private TextView makeCover(int sizeDp, float textSp) {
+        TextView t = new TextView(this);
+        t.setGravity(Gravity.CENTER);
+        t.setTextColor(Color.WHITE);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
+        t.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return t;
+    }
+
+    private void styleCover(TextView cover, Song song, int radiusDp) {
+        if (song == null) {
+            cover.setText("♪");
+            cover.setBackgroundDrawable(rounded(0xFF37474F, radiusDp));
+        } else {
+            cover.setText(coverLetter(song));
+            cover.setBackgroundDrawable(rounded(coverColor(song), radiusDp));
+        }
+    }
+
+    private String formatTime(int ms) {
+        if (ms < 0) ms = 0;
+        int sec = ms / 1000;
+        int min = sec / 60;
+        sec = sec % 60;
+        return min + ":" + (sec < 10 ? "0" : "") + sec;
+    }
+
+    private void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && searchView != null) {
+            imm.hideSoftInputFromWindow(searchView.getWindowToken(), 0);
+            searchView.clearFocus();
+        }
+    }
+
+    // ---------- UI 构建 ----------
+
+    private LinearLayout pageLayout() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(COLOR_BG);
+        page.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        return page;
+    }
+
+    private LinearLayout appBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(14), dp(6), dp(8), dp(6));
+        return bar;
+    }
+
+    private ListView makeList() {
+        ListView list = new ListView(this);
+        list.setBackgroundColor(COLOR_BG);
+        list.setCacheColorHint(Color.TRANSPARENT);
+        list.setDivider(new ColorDrawable(0xFF232323));
+        list.setDividerHeight(1);
+        return list;
     }
 
     private void buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(COLOR_BG);
-        // 根布局可获焦，避免启动时搜索框抢焦点弹输入法
         root.setFocusable(true);
         root.setFocusableInTouchMode(true);
 
-        // 标题行：应用名 + 状态 + 重新扫描
-        LinearLayout titleRow = new LinearLayout(this);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        titleRow.setPadding(dp(12), dp(8), dp(8), dp(4));
-        TextView appName = makeText("简听", 22, COLOR_ACCENT);
-        appName.setTypeface(Typeface.DEFAULT_BOLD);
-        titleRow.addView(appName);
-        statusView = makeText("正在准备…", 13, COLOR_SUB);
-        statusView.setPadding(dp(10), 0, dp(6), 0);
-        titleRow.addView(statusView, weightParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button updateButton = makeButton("更新", 14);
-        updateButton.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                new LanUpdater(MainActivity.this).showDialog();
-            }
-        });
-        titleRow.addView(updateButton);
-        Button rescanButton = makeButton("重新扫描", 14);
-        rescanButton.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                scanSongs();
-            }
-        });
-        titleRow.addView(rescanButton);
-        root.addView(titleRow);
+        LinearLayout main = new LinearLayout(this);
+        main.setOrientation(LinearLayout.VERTICAL);
+        main.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 搜索框
+        FrameLayout content = new FrameLayout(this);
+        songsPage = buildSongsPage();
+        playlistsPage = buildPlaylistsPage();
+        detailPage = buildDetailPage();
+        minePage = buildMinePage();
+        content.addView(songsPage);
+        content.addView(playlistsPage);
+        content.addView(detailPage);
+        content.addView(minePage);
+        main.addView(content, weightParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        main.addView(buildMiniBar());
+        main.addView(buildTabBar());
+        root.addView(main);
+
+        nowPlayingPage = buildNowPlayingPage();
+        nowPlayingPage.setVisibility(View.GONE);
+        root.addView(nowPlayingPage);
+
+        setContentView(root);
+        root.requestFocus();
+        showTab(TAB_SONGS);
+        syncUi();
+    }
+
+    private LinearLayout buildSongsPage() {
+        LinearLayout page = pageLayout();
+        LinearLayout bar = appBar();
+        TextView logo = makeText("简听", 21, COLOR_ACCENT);
+        logo.setTypeface(Typeface.DEFAULT_BOLD);
+        bar.addView(logo);
+        songCountView = makeText("正在准备…", 12, COLOR_FAINT);
+        songCountView.setPadding(dp(10), 0, 0, 0);
+        bar.addView(songCountView, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button searchButton = makeIconButton("搜索", 15);
+        searchButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { toggleSearch(!searchOpen); }
+        });
+        bar.addView(searchButton);
+        page.addView(bar);
+
+        searchBar = new LinearLayout(this);
+        searchBar.setOrientation(LinearLayout.HORIZONTAL);
+        searchBar.setPadding(dp(12), 0, dp(12), dp(10));
         searchView = new EditText(this);
         searchView.setHint("搜索歌名或歌手");
         searchView.setSingleLine(true);
-        searchView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        searchView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         searchView.setTextColor(COLOR_TEXT);
-        searchView.setHintTextColor(0xFF777777);
-        searchView.setBackgroundColor(0xFF222222);
-        searchView.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        searchParams.setMargins(dp(8), dp(4), dp(8), dp(4));
-        root.addView(searchView, searchParams);
+        searchView.setHintTextColor(COLOR_FAINT);
+        searchView.setBackgroundDrawable(rounded(0xFF222222, 10));
+        searchView.setPadding(dp(14), dp(11), dp(14), dp(11));
         searchView.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
-            public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
             public void afterTextChanged(Editable s) {
                 query = s.toString().trim().toLowerCase();
-                rebuildFilter();
+                rebuildDisplay();
             }
         });
+        searchBar.addView(searchView, matchWrap());
+        searchBar.setVisibility(View.GONE);
+        page.addView(searchBar);
 
-        // 页签：歌曲 / 歌单 / 歌词
-        LinearLayout tabRow = new LinearLayout(this);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabRow.setPadding(dp(8), dp(2), dp(8), dp(2));
-        tabListButton = makeButton("歌曲", 17);
-        tabPlaylistsButton = makeButton("歌单", 17);
-        tabLyricsButton = makeButton("歌词", 17);
-        tabListButton.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { showTab(TAB_SONGS); }
-        });
-        tabPlaylistsButton.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { showTab(TAB_PLAYLISTS); }
-        });
-        tabLyricsButton.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { showTab(TAB_LYRICS); }
-        });
-        tabRow.addView(tabListButton, tabParams());
-        tabRow.addView(tabPlaylistsButton, tabParams());
-        tabRow.addView(tabLyricsButton, tabParams());
-        root.addView(tabRow);
-
-        // 歌单详情头：返回 + 歌单名 + 播放全部（打开某个歌单时显示）
-        detailHeader = new LinearLayout(this);
-        detailHeader.setOrientation(LinearLayout.HORIZONTAL);
-        detailHeader.setGravity(Gravity.CENTER_VERTICAL);
-        detailHeader.setPadding(dp(8), dp(2), dp(8), dp(2));
-        detailHeader.setBackgroundColor(COLOR_PANEL);
-        Button backButton = makeButton("〈 返回", 15);
-        backButton.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { closePlaylist(); }
-        });
-        detailHeader.addView(backButton);
-        detailTitleView = makeText("", 17, COLOR_TEXT);
-        detailTitleView.setTypeface(Typeface.DEFAULT_BOLD);
-        detailTitleView.setSingleLine(true);
-        detailTitleView.setPadding(dp(10), 0, dp(6), 0);
-        detailHeader.addView(detailTitleView,
-                weightParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button playAllButton = makeButton("播放全部", 15);
-        playAllButton.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { playOpenPlaylist(0); }
-        });
-        detailHeader.addView(playAllButton);
-        detailHeader.setVisibility(View.GONE);
-        root.addView(detailHeader);
-
-        // 内容区
-        FrameLayout content = new FrameLayout(this);
-        songListView = new ListView(this);
-        songListView.setBackgroundColor(COLOR_BG);
-        songListView.setCacheColorHint(Color.TRANSPARENT);
-        songListView.setDivider(new ColorDrawable(0xFF2E2E2E));
-        songListView.setDividerHeight(1);
+        songListView = makeList();
         songAdapter = new SongAdapter();
         songListView.setAdapter(songAdapter);
-        songListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                if (service == null || position < 0 || position >= filtered.size()) {
-                    return;
-                }
-                hideKeyboard();
-                Song song = songs.get(filtered.get(position).intValue());
-                if (openPlaylist != null) {
-                    // 在歌单里点歌：播放队列就是这个歌单
-                    List<Song> queue = detailSongs();
-                    int queueIndex = queue.indexOf(song);
-                    if (queueIndex >= 0) {
-                        service.setPlaylist(queue);
-                        service.loadTrack(queueIndex, true, 0);
-                    }
-                } else {
-                    service.setPlaylist(songs);
-                    service.loadTrack(filtered.get(position).intValue(), true, 0);
-                }
-            }
-        });
-        songListView.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
-            public boolean onItemLongClick(AdapterView<?> parent, View view,
-                                           int position, long id) {
-                if (position < 0 || position >= filtered.size()) {
-                    return false;
-                }
-                Song song = songs.get(filtered.get(position).intValue());
-                showSongMenu(song);
-                return true;
-            }
-        });
-        content.addView(songListView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        attachSongListListeners(songListView);
+        page.addView(songListView, weightParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return page;
+    }
 
-        // 歌单列表页：新建按钮 + 歌单列表 + 空提示
-        playlistFrame = new LinearLayout(this);
-        playlistFrame.setOrientation(LinearLayout.VERTICAL);
-        playlistFrame.setBackgroundColor(COLOR_BG);
-        Button newPlaylistButton = makeButton("＋ 新建歌单", 16);
-        newPlaylistButton.setOnClickListener(new View.OnClickListener() {
+    private void toggleSearch(boolean open) {
+        searchOpen = open;
+        searchBar.setVisibility(open ? View.VISIBLE : View.GONE);
+        if (open) {
+            searchView.requestFocus();
+            InputMethodManager imm =
+                    (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showSoftInput(searchView, InputMethodManager.SHOW_IMPLICIT);
+            }
+        } else {
+            searchView.setText("");
+            query = "";
+            hideKeyboard();
+            rebuildDisplay();
+        }
+    }
+
+    private LinearLayout buildPlaylistsPage() {
+        LinearLayout page = pageLayout();
+        LinearLayout bar = appBar();
+        TextView title = makeText("歌单", 21, COLOR_ACCENT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        bar.addView(title);
+        page.addView(bar);
+
+        Button newButton = new Button(this);
+        newButton.setText("＋ 新建歌单");
+        newButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        newButton.setTextColor(COLOR_ACCENT);
+        GradientDrawable border = new GradientDrawable();
+        border.setColor(COLOR_SURFACE);
+        border.setCornerRadius(dp(12));
+        border.setStroke(dp(1), 0xFF444444);
+        newButton.setBackgroundDrawable(border);
+        newButton.setPadding(dp(8), dp(12), dp(8), dp(12));
+        newButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showCreatePlaylistDialog(null); }
         });
-        LinearLayout.LayoutParams newParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        newParams.setMargins(dp(8), dp(6), dp(8), dp(6));
-        playlistFrame.addView(newPlaylistButton, newParams);
-        FrameLayout playlistListFrame = new FrameLayout(this);
-        playlistListView = new ListView(this);
-        playlistListView.setBackgroundColor(COLOR_BG);
-        playlistListView.setCacheColorHint(Color.TRANSPARENT);
-        playlistListView.setDivider(new ColorDrawable(0xFF2E2E2E));
-        playlistListView.setDividerHeight(1);
+        LinearLayout.LayoutParams newParams = matchWrap();
+        newParams.setMargins(dp(14), dp(6), dp(14), dp(12));
+        page.addView(newButton, newParams);
+
+        FrameLayout frame = new FrameLayout(this);
+        playlistListView = makeList();
         playlistAdapter = new PlaylistAdapter();
         playlistListView.setAdapter(playlistAdapter);
         playlistListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                if (position >= 0 && position < playlists.size()) {
-                    openPlaylist(playlists.get(position));
+            public void onItemClick(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos >= 0 && pos < playlists.size()) {
+                    openPlaylist(playlists.get(pos), false);
                 }
             }
         });
-        playlistListView.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
-            public boolean onItemLongClick(AdapterView<?> parent, View view,
-                                           int position, long id) {
-                if (position < 0 || position >= playlists.size()) {
-                    return false;
-                }
-                showPlaylistMenu(playlists.get(position));
-                return true;
-            }
-        });
-        playlistListFrame.addView(playlistListView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        playlistEmptyView = makeText("还没有歌单\n点上面「新建歌单」，或长按歌曲添加到歌单", 16, COLOR_SUB);
+        playlistListView.setOnItemLongClickListener(
+                new AdapterView.OnItemLongClickListener() {
+                    public boolean onItemLongClick(AdapterView<?> parent, View view,
+                                                   int pos, long id) {
+                        if (pos < 0 || pos >= playlists.size()) return false;
+                        showPlaylistMenu(playlists.get(pos));
+                        return true;
+                    }
+                });
+        frame.addView(playlistListView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        playlistEmptyView = makeText("还没有歌单\n点上面「新建歌单」，或长按歌曲添加到歌单",
+                15, COLOR_FAINT);
         playlistEmptyView.setGravity(Gravity.CENTER);
-        playlistListFrame.addView(playlistEmptyView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        playlistFrame.addView(playlistListFrame,
-                weightParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        playlistFrame.setVisibility(View.GONE);
-        content.addView(playlistFrame, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        frame.addView(playlistEmptyView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        page.addView(frame, weightParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return page;
+    }
+
+    private LinearLayout buildDetailPage() {
+        LinearLayout page = pageLayout();
+        LinearLayout bar = appBar();
+        bar.setPadding(dp(6), dp(6), dp(8), dp(6));
+        Button back = makeIconButton("〈", 20);
+        back.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { closePlaylist(); }
+        });
+        bar.addView(back);
+        TextView title = makeText("歌单", 16, COLOR_TEXT);
+        bar.addView(title, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button more = makeIconButton("···", 18);
+        more.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (openPlaylist != null && !openPlaylistVirtual) {
+                    showPlaylistMenu(openPlaylist);
+                } else {
+                    toast("系统歌单不能重命名或删除");
+                }
+            }
+        });
+        bar.addView(more);
+        page.addView(bar);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(16), dp(10), dp(16), dp(14));
+        head.setBackgroundDrawable(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF263238, COLOR_BG}));
+        detailCoverView = makeCover(74, 30);
+        detailCoverView.setText("♫");
+        head.addView(detailCoverView);
+        LinearLayout headText = new LinearLayout(this);
+        headText.setOrientation(LinearLayout.VERTICAL);
+        headText.setPadding(dp(14), 0, 0, 0);
+        detailNameView = makeText("", 20, COLOR_TEXT);
+        detailNameView.setTypeface(Typeface.DEFAULT_BOLD);
+        detailNameView.setSingleLine(true);
+        headText.addView(detailNameView);
+        detailCountView = makeText("", 12, COLOR_SUB);
+        detailCountView.setPadding(0, dp(5), 0, 0);
+        headText.addView(detailCountView);
+        head.addView(headText, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        page.addView(head);
+
+        Button playAll = new Button(this);
+        playAll.setText("▶ 播放全部");
+        playAll.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        playAll.setTypeface(Typeface.DEFAULT_BOLD);
+        playAll.setTextColor(COLOR_BG);
+        playAll.setBackgroundDrawable(buttonBackground(COLOR_ACCENT, 0xFFFF8F00, 22));
+        playAll.setPadding(dp(8), dp(11), dp(8), dp(11));
+        playAll.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { playDisplayAt(0); }
+        });
+        LinearLayout.LayoutParams playAllParams = matchWrap();
+        playAllParams.setMargins(dp(14), dp(4), dp(14), dp(10));
+        page.addView(playAll, playAllParams);
+
+        detailListView = makeList();
+        detailListView.setAdapter(songAdapter);
+        attachSongListListeners(detailListView);
+        page.addView(detailListView, weightParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return page;
+    }
+
+    private LinearLayout buildMinePage() {
+        LinearLayout page = pageLayout();
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(16), dp(20), dp(16), dp(12));
+        TextView title = makeText("我的", 22, COLOR_TEXT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(title);
+        TextView sub = makeText("本地音乐 · 内存卡", 13, COLOR_FAINT);
+        sub.setPadding(0, dp(6), 0, 0);
+        head.addView(sub);
+        page.addView(head);
+
+        mineRecentSub = addMenuRow(page, "◷", "最近播放", "听过的歌都在这里",
+                new View.OnClickListener() {
+                    public void onClick(View v) { openVirtualPlaylist("最近播放", recent); }
+                });
+        mineFavSub = addMenuRow(page, "♡", "我喜欢", "点 ♡ 收藏的歌曲",
+                new View.OnClickListener() {
+                    public void onClick(View v) { openVirtualPlaylist("我喜欢", favorites); }
+                });
+        addMenuRow(page, "↻", "重新扫描", "扫描内存卡里的歌曲",
+                new View.OnClickListener() {
+                    public void onClick(View v) { scanSongs(); }
+                });
+        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.6 · 连电脑检查新版",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        new LanUpdater(MainActivity.this).showDialog();
+                    }
+                });
+        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.6 · 为老手机做的本地播放器",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        toast("简听 v0.6 · Android 2.3.5 本地音乐播放器");
+                    }
+                });
+        View spacer = new View(this);
+        page.addView(spacer, weightParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return page;
+    }
+
+    /** 返回副标题 TextView，方便刷新计数。 */
+    private TextView addMenuRow(LinearLayout page, String icon, String title,
+                                String sub, View.OnClickListener listener) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(14), dp(16), dp(14));
+        row.setBackgroundDrawable(buttonBackground(Color.TRANSPARENT, COLOR_PRESSED, 0));
+        row.setOnClickListener(listener);
+        TextView iconView = makeText(icon, 19, COLOR_SUB);
+        iconView.setGravity(Gravity.CENTER);
+        iconView.setLayoutParams(new LinearLayout.LayoutParams(dp(30),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.addView(iconView);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(12), 0, 0, 0);
+        texts.addView(makeText(title, 16, 0xFFEEEEEE));
+        TextView subView = makeText(sub, 12, COLOR_FAINT);
+        subView.setPadding(0, dp(3), 0, 0);
+        texts.addView(subView);
+        row.addView(texts, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(makeText("›", 18, 0xFF666666));
+        page.addView(row);
+        View divider = new View(this);
+        divider.setBackgroundColor(0xFF232323);
+        divider.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        page.addView(divider);
+        return subView;
+    }
+
+    private LinearLayout buildMiniBar() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setBackgroundColor(COLOR_SURFACE);
+
+        miniProgressTrack = new FrameLayout(this);
+        miniProgressTrack.setBackgroundColor(COLOR_DIVIDER);
+        miniProgressTrack.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
+        miniProgressFill = new View(this);
+        miniProgressFill.setBackgroundColor(COLOR_ACCENT);
+        miniProgressFill.setLayoutParams(new FrameLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        miniProgressTrack.addView(miniProgressFill);
+        wrap.addView(miniProgressTrack);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
+        bar.setBackgroundDrawable(buttonBackground(COLOR_SURFACE, COLOR_PRESSED, 0));
+        bar.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openNowPlaying(); }
+        });
+        miniCoverView = makeCover(42, 17);
+        bar.addView(miniCoverView);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(11), 0, dp(8), 0);
+        miniTitleView = makeText("未选择歌曲", 15, COLOR_TEXT);
+        miniTitleView.setSingleLine(true);
+        texts.addView(miniTitleView);
+        miniArtistView = makeText("点歌曲开始播放", 12, COLOR_SUB);
+        miniArtistView.setSingleLine(true);
+        miniArtistView.setPadding(0, dp(2), 0, 0);
+        texts.addView(miniArtistView);
+        bar.addView(texts, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        miniPlayView = new PlayPauseView(this, dp(42), true);
+        miniPlayView.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { togglePlay(); }
+        });
+        bar.addView(miniPlayView);
+        wrap.addView(bar);
+        return wrap;
+    }
+
+    private LinearLayout buildTabBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackgroundColor(0xFF181818);
+        String[] icons = {"♪", "☰", "○"};
+        String[] labels = {"歌曲", "歌单", "我的"};
+        for (int i = 0; i < 3; i++) {
+            final int tab = i;
+            Button b = new Button(this);
+            b.setText(icons[i] + "\n" + labels[i]);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            b.setBackgroundDrawable(buttonBackground(Color.TRANSPARENT, COLOR_PRESSED, 0));
+            b.setPadding(0, dp(7), 0, dp(7));
+            b.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { showTab(tab); }
+            });
+            tabButtons[i] = b;
+            bar.addView(b, weightParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        return bar;
+    }
+
+    private LinearLayout buildNowPlayingPage() {
+        LinearLayout page = pageLayout();
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(6), dp(6), dp(8), dp(2));
+        Button down = makeIconButton("∨", 22);
+        down.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { closeNowPlaying(); }
+        });
+        top.addView(down);
+        LinearLayout from = new LinearLayout(this);
+        from.setOrientation(LinearLayout.VERTICAL);
+        from.setGravity(Gravity.CENTER);
+        TextView fromLabel = makeText("正在播放", 11, COLOR_FAINT);
+        fromLabel.setGravity(Gravity.CENTER);
+        from.addView(fromLabel);
+        npFromView = makeText("全部歌曲", 13, 0xFFDDDDDD);
+        npFromView.setGravity(Gravity.CENTER);
+        npFromView.setSingleLine(true);
+        from.addView(npFromView);
+        top.addView(from, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button more = makeIconButton("···", 18);
+        more.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Song cur = service != null ? service.getCurrentSong() : null;
+                if (cur != null) {
+                    showSongMenu(cur);
+                }
+            }
+        });
+        top.addView(more);
+        page.addView(top);
+
+        // 封面 / 歌词区
+        FrameLayout body = new FrameLayout(this);
+        LinearLayout coverWrap = new LinearLayout(this);
+        coverWrap.setOrientation(LinearLayout.VERTICAL);
+        coverWrap.setGravity(Gravity.CENTER_HORIZONTAL);
+        coverWrap.setPadding(dp(28), dp(10), dp(28), 0);
+        bigCoverView = new TextView(this);
+        bigCoverView.setGravity(Gravity.CENTER);
+        bigCoverView.setTextColor(Color.WHITE);
+        bigCoverView.setLayoutParams(new LinearLayout.LayoutParams(dp(224), dp(224)));
+        bigCoverView.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { setShowingLyrics(true); }
+        });
+        coverWrap.addView(bigCoverView);
+        body.addView(coverWrap, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         lyricsFrame = new FrameLayout(this);
-        lyricListView = new ListView(this);
-        lyricListView.setBackgroundColor(COLOR_BG);
-        lyricListView.setCacheColorHint(Color.TRANSPARENT);
+        lyricListView = makeList();
         lyricListView.setDivider(null);
         lyricAdapter = new LyricAdapter();
         lyricListView.setAdapter(lyricAdapter);
+        lyricListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> parent, View view, int pos, long id) {
+                setShowingLyrics(false);
+            }
+        });
         lyricsFrame.addView(lyricListView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        lyricEmptyView = makeText("暂无歌词\n（把同名 .lrc 放到歌曲同一文件夹）", 17, COLOR_SUB);
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        lyricEmptyView = makeText("暂无歌词\n（把同名 .lrc 放到歌曲同一文件夹）\n点这里返回封面",
+                15, COLOR_FAINT);
         lyricEmptyView.setGravity(Gravity.CENTER);
+        lyricEmptyView.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { setShowingLyrics(false); }
+        });
         lyricsFrame.addView(lyricEmptyView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
         lyricsFrame.setVisibility(View.GONE);
-        content.addView(lyricsFrame, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(content, weightParams(
+        body.addView(lyricsFrame, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        page.addView(body, weightParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        // 底部播放区
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.VERTICAL);
-        bottom.setBackgroundColor(COLOR_PANEL);
-        bottom.setPadding(dp(12), dp(8), dp(12), dp(10));
+        npTitleView = makeText("未选择歌曲", 21, COLOR_TEXT);
+        npTitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        npTitleView.setGravity(Gravity.CENTER);
+        npTitleView.setSingleLine(true);
+        npTitleView.setPadding(dp(24), dp(14), dp(24), 0);
+        page.addView(npTitleView);
+        npArtistView = makeText("", 14, COLOR_SUB);
+        npArtistView.setGravity(Gravity.CENTER);
+        npArtistView.setSingleLine(true);
+        npArtistView.setPadding(dp(24), dp(5), dp(24), 0);
+        page.addView(npArtistView);
 
-        nowTitleView = makeText("未选择歌曲", 20, COLOR_TEXT);
-        nowTitleView.setTypeface(Typeface.DEFAULT_BOLD);
-        nowTitleView.setSingleLine(true);
-        bottom.addView(nowTitleView);
-        nowArtistView = makeText("点歌单里的歌曲开始播放", 14, COLOR_SUB);
-        nowArtistView.setSingleLine(true);
-        bottom.addView(nowArtistView);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER);
+        actions.setPadding(0, dp(10), 0, 0);
+        likeButton = makeIconButton("♡", 22);
+        likeButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { toggleFavorite(); }
+        });
+        actions.addView(likeButton);
+        Button addButton = makeIconButton("＋", 22);
+        addButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Song cur = service != null ? service.getCurrentSong() : null;
+                if (cur != null) {
+                    showAddToPlaylistDialog(cur);
+                }
+            }
+        });
+        actions.addView(addButton);
+        Button queueButton = makeIconButton("☰", 20);
+        queueButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showQueueDialog(); }
+        });
+        actions.addView(queueButton);
+        page.addView(actions);
 
-        LinearLayout seekRow = new LinearLayout(this);
-        seekRow.setOrientation(LinearLayout.HORIZONTAL);
-        seekRow.setGravity(Gravity.CENTER_VERTICAL);
-        curTimeView = makeText("0:00", 14, COLOR_SUB);
-        totalTimeView = makeText("0:00", 14, COLOR_SUB);
+        LinearLayout seekWrap = new LinearLayout(this);
+        seekWrap.setOrientation(LinearLayout.VERTICAL);
+        seekWrap.setPadding(dp(26), dp(12), dp(26), 0);
         seekBar = new SeekBar(this);
         seekBar.setMax(1000);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -467,122 +899,139 @@ public class MainActivity extends Activity implements MusicService.Listener {
             public void onStopTrackingTouch(SeekBar sb) {
                 draggingSeek = false;
                 if (service != null && service.getDuration() > 0) {
-                    int ms = (int) ((long) sb.getProgress() * service.getDuration() / 1000);
+                    int ms = (int) ((long) sb.getProgress()
+                            * service.getDuration() / 1000);
                     service.seekTo(ms);
                     updateLyricHighlight(ms, true);
                 }
             }
         });
-        seekRow.addView(curTimeView);
-        seekRow.addView(seekBar, weightParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        seekRow.addView(totalTimeView);
-        bottom.addView(seekRow);
+        seekWrap.addView(seekBar, matchWrap());
+        LinearLayout times = new LinearLayout(this);
+        times.setOrientation(LinearLayout.HORIZONTAL);
+        curTimeView = makeText("0:00", 12, COLOR_FAINT);
+        times.addView(curTimeView, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        totalTimeView = makeText("0:00", 12, COLOR_FAINT);
+        times.addView(totalTimeView);
+        seekWrap.addView(times);
+        page.addView(seekWrap);
 
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
-        Button prevButton = makeButton("上一首", 16);
-        playButton = makeButton("播放", 19);
-        Button nextButton = makeButton("下一首", 16);
-        modeButton = makeButton("顺序", 16);
-        prevButton.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if (service != null) service.previous();
-            }
-        });
-        playButton.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if (service == null) return;
-                if (service.getCurrentSong() == null && songs.size() > 0) {
-                    service.setPlaylist(songs);
-                    service.loadTrack(0, true, 0);
-                } else {
-                    service.togglePlayPause();
-                }
-            }
-        });
-        nextButton.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if (service != null) service.next(false);
-            }
-        });
+        controls.setGravity(Gravity.CENTER_VERTICAL);
+        controls.setPadding(dp(10), dp(8), dp(10), dp(24));
+        modeButton = makeButton("顺序", 13);
+        modeButton.setBackgroundDrawable(
+                buttonBackground(Color.TRANSPARENT, COLOR_PRESSED, 18));
+        modeButton.setTextColor(COLOR_SUB);
         modeButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (service == null) return;
                 int nextMode = (service.getMode() + 1) % 3;
                 service.setMode(nextMode);
                 updateModeButton();
-                Toast.makeText(MainActivity.this,
-                        "播放模式：" + modeName(nextMode), Toast.LENGTH_SHORT).show();
+                toast("播放模式：" + modeName(nextMode));
             }
         });
-        controls.addView(prevButton, controlParams());
-        controls.addView(playButton, controlParams());
-        controls.addView(nextButton, controlParams());
-        controls.addView(modeButton, controlParams());
-        bottom.addView(controls);
-
-        root.addView(bottom);
-        setContentView(root);
-        root.requestFocus();
-        showTab(TAB_SONGS);
+        controls.addView(modeButton, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        SkipView prev = new SkipView(this, dp(52), false);
+        prev.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (service != null) service.previous();
+            }
+        });
+        controls.addView(prev);
+        npPlayView = new PlayPauseView(this, dp(66), true);
+        npPlayView.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { togglePlay(); }
+        });
+        LinearLayout.LayoutParams playParams =
+                new LinearLayout.LayoutParams(dp(66), dp(66));
+        playParams.setMargins(dp(14), 0, dp(14), 0);
+        controls.addView(npPlayView, playParams);
+        SkipView next = new SkipView(this, dp(52), true);
+        next.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (service != null) service.next(false);
+            }
+        });
+        controls.addView(next);
+        Button timer = makeButton("定时", 13);
+        timer.setBackgroundDrawable(
+                buttonBackground(Color.TRANSPARENT, COLOR_PRESSED, 18));
+        timer.setTextColor(COLOR_SUB);
+        timer.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { toast("睡眠定时下个版本加上"); }
+        });
+        controls.addView(timer, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        page.addView(controls);
+        return page;
     }
 
-    private void hideKeyboard() {
-        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null && searchView != null) {
-            imm.hideSoftInputFromWindow(searchView.getWindowToken(), 0);
-            searchView.clearFocus();
-        }
-    }
-
-    private LinearLayout.LayoutParams controlParams() {
-        LinearLayout.LayoutParams p = weightParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        p.setMargins(dp(3), dp(4), dp(3), 0);
-        return p;
-    }
-
-    private LinearLayout.LayoutParams tabParams() {
-        LinearLayout.LayoutParams p = weightParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        p.setMargins(dp(2), 0, dp(2), 0);
-        return p;
-    }
+    // ---------- 导航 ----------
 
     private void showTab(int tab) {
         if (tab == TAB_SONGS && openPlaylist != null) {
             openPlaylist = null;
-            rebuildFilter();
+            rebuildDisplay();
         }
         currentTab = tab;
-        showingLyrics = tab == TAB_LYRICS;
-        boolean inDetail = openPlaylist != null && tab == TAB_PLAYLISTS;
-        songListView.setVisibility(
-                tab == TAB_SONGS || inDetail ? View.VISIBLE : View.GONE);
-        playlistFrame.setVisibility(
-                tab == TAB_PLAYLISTS && !inDetail ? View.VISIBLE : View.GONE);
-        lyricsFrame.setVisibility(tab == TAB_LYRICS ? View.VISIBLE : View.GONE);
-        detailHeader.setVisibility(inDetail ? View.VISIBLE : View.GONE);
-        tabListButton.setBackgroundDrawable(buttonBackground(
-                tab == TAB_SONGS ? 0xFF00695C : 0xFF2A2A2A, 0xFF3D3D3D));
-        tabPlaylistsButton.setBackgroundDrawable(buttonBackground(
-                tab == TAB_PLAYLISTS ? 0xFF00695C : 0xFF2A2A2A, 0xFF3D3D3D));
-        tabLyricsButton.setBackgroundDrawable(buttonBackground(
-                tab == TAB_LYRICS ? 0xFF00695C : 0xFF2A2A2A, 0xFF3D3D3D));
+        boolean inDetail = openPlaylist != null;
+        songsPage.setVisibility(tab == TAB_SONGS && !inDetail
+                ? View.VISIBLE : View.GONE);
+        playlistsPage.setVisibility(tab == TAB_PLAYLISTS && !inDetail
+                ? View.VISIBLE : View.GONE);
+        detailPage.setVisibility(inDetail ? View.VISIBLE : View.GONE);
+        minePage.setVisibility(tab == TAB_MINE && !inDetail
+                ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < 3; i++) {
+            tabButtons[i].setTextColor(i == tab ? COLOR_ACCENT : 0xFF999999);
+        }
         if (tab == TAB_PLAYLISTS && !inDetail) {
             refreshPlaylistList();
         }
-        if (tab == TAB_LYRICS && currentLyricIndex >= 0) {
+        if (tab == TAB_MINE) {
+            refreshMineCounts();
+        }
+    }
+
+    private void openNowPlaying() {
+        if (service == null || service.getCurrentSong() == null) {
+            toast("先点一首歌开始播放");
+            return;
+        }
+        nowPlayingOpen = true;
+        nowPlayingPage.setVisibility(View.VISIBLE);
+        syncUi();
+        if (showingLyrics && currentLyricIndex >= 0) {
             lyricListView.setSelection(Math.max(0, currentLyricIndex - 2));
         }
     }
 
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK && openPlaylist != null
-                && currentTab == TAB_PLAYLISTS) {
-            closePlaylist();
-            return true;
+    private void closeNowPlaying() {
+        nowPlayingOpen = false;
+        nowPlayingPage.setVisibility(View.GONE);
+    }
+
+    private void setShowingLyrics(boolean show) {
+        showingLyrics = show;
+        lyricsFrame.setVisibility(show ? View.VISIBLE : View.GONE);
+        bigCoverView.setVisibility(show ? View.GONE : View.VISIBLE);
+        if (show && currentLyricIndex >= 0) {
+            lyricListView.setSelection(Math.max(0, currentLyricIndex - 2));
         }
-        return super.onKeyDown(keyCode, event);
+    }
+
+    private void togglePlay() {
+        if (service == null) return;
+        if (service.getCurrentSong() == null && displaySongs.size() > 0) {
+            playDisplayAt(0);
+        } else {
+            service.togglePlayPause();
+        }
     }
 
     private String modeName(int mode) {
@@ -594,10 +1043,12 @@ public class MainActivity extends Activity implements MusicService.Listener {
     private void updateModeButton() {
         if (service != null && modeButton != null) {
             modeButton.setText(modeName(service.getMode()));
+            modeButton.setTextColor(service.getMode() == MusicService.MODE_SEQUENCE
+                    ? COLOR_SUB : COLOR_ACCENT);
         }
     }
 
-    // ---------- 扫描 ----------
+    // ---------- 扫描与元数据 ----------
 
     private void scanSongs() {
         if (scanning) {
@@ -606,13 +1057,13 @@ public class MainActivity extends Activity implements MusicService.Listener {
         String state = Environment.getExternalStorageState();
         if (!Environment.MEDIA_MOUNTED.equals(state)
                 && !Environment.MEDIA_MOUNTED_READ_ONLY.equals(state)) {
-            statusView.setText("内存卡未挂载");
+            songCountView.setText("内存卡未挂载");
             Toast.makeText(this, "没有检测到内存卡，请先插入内存卡",
                     Toast.LENGTH_LONG).show();
             return;
         }
         scanning = true;
-        statusView.setText("正在扫描内存卡…");
+        songCountView.setText("正在扫描内存卡…");
         Thread thread = new Thread(new Runnable() {
             public void run() {
                 final List<Song> found = new ArrayList<Song>();
@@ -625,27 +1076,27 @@ public class MainActivity extends Activity implements MusicService.Listener {
                         return a.path.compareToIgnoreCase(b.path);
                     }
                 });
+                applyDurationCache(found);
                 handler.post(new Runnable() {
                     public void run() {
                         scanning = false;
                         songs = found;
-                        if (service != null) {
+                        if (service != null && !service.isPlaying()) {
                             service.setPlaylist(songs);
                         }
-                        rebuildFilter();
+                        rebuildDisplay();
+                        refreshPlaylistList();
                         if (songs.size() == 0) {
-                            statusView.setText("内存卡里没找到歌曲");
+                            songCountView.setText("内存卡里没找到歌曲");
                             Toast.makeText(MainActivity.this,
                                     "没找到歌曲：请把 MP3 放到内存卡里，再点重新扫描",
                                     Toast.LENGTH_LONG).show();
-                        } else if (songs.size() >= MAX_SONGS) {
-                            statusView.setText("共 " + songs.size() + " 首（已达上限）");
                         } else {
-                            statusView.setText("共 " + songs.size() + " 首");
+                            songCountView.setText("共 " + songs.size() + " 首");
                         }
-                        refreshPlaylistList();
                         restoreLastSong();
                         syncUi();
+                        extractMetadataAsync();
                     }
                 });
             }
@@ -674,11 +1125,11 @@ public class MainActivity extends Activity implements MusicService.Listener {
             File f = files[i];
             String name = f.getName();
             if (name.startsWith(".")) {
-                continue; // 跳过隐藏文件/目录
+                continue;
             }
             if (f.isDirectory()) {
                 if (isRoot && "Android".equals(name)) {
-                    continue; // 跳过系统数据目录，加快扫描
+                    continue;
                 }
                 scanDir(f, depth + 1, found, false);
             } else if (isAudioFile(name)) {
@@ -687,7 +1138,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
                     final int count = found.size();
                     handler.post(new Runnable() {
                         public void run() {
-                            statusView.setText("正在扫描…已找到 " + count + " 首");
+                            songCountView.setText("正在扫描…已找到 " + count + " 首");
                         }
                     });
                 }
@@ -701,104 +1152,209 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 || lower.endsWith(".ogg") || lower.endsWith(".wav");
     }
 
+    private void applyDurationCache(List<Song> list) {
+        SharedPreferences prefs = getSharedPreferences("simplemusic", MODE_PRIVATE);
+        String json = prefs.getString("durations", null);
+        if (json == null) {
+            return;
+        }
+        try {
+            JSONObject obj = new JSONObject(json);
+            for (int i = 0; i < list.size(); i++) {
+                Song s = list.get(i);
+                s.durationMs = obj.optInt(s.path, 0);
+            }
+        } catch (Exception e) {
+            // 缓存损坏忽略
+        }
+    }
+
+    /** 后台提取时长和 ID3 歌名/歌手（修正文件名解析），结果缓存到 SharedPreferences。 */
+    private void extractMetadataAsync() {
+        final List<Song> snapshot = new ArrayList<Song>(songs);
+        Thread thread = new Thread(new Runnable() {
+            public void run() {
+                Map<String, Integer> durations = new HashMap<String, Integer>();
+                int extracted = 0;
+                for (int i = 0; i < snapshot.size() && extracted < 300; i++) {
+                    Song s = snapshot.get(i);
+                    if (s.durationMs > 0 && s.artist.length() > 0) {
+                        durations.put(s.path, Integer.valueOf(s.durationMs));
+                        continue;
+                    }
+                    MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+                    try {
+                        retriever.setDataSource(s.path);
+                        String dur = retriever.extractMetadata(
+                                MediaMetadataRetriever.METADATA_KEY_DURATION);
+                        if (dur != null) {
+                            s.durationMs = Integer.parseInt(dur);
+                        }
+                        String title = retriever.extractMetadata(
+                                MediaMetadataRetriever.METADATA_KEY_TITLE);
+                        String artist = retriever.extractMetadata(
+                                MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                        if (title != null && title.trim().length() > 0) {
+                            s.title = title.trim();
+                        }
+                        if (artist != null && artist.trim().length() > 0) {
+                            s.artist = artist.trim();
+                        }
+                        extracted++;
+                    } catch (Exception e) {
+                        // 单个文件提取失败跳过
+                    } finally {
+                        try { retriever.release(); } catch (Exception e) { }
+                    }
+                    if (s.durationMs > 0) {
+                        durations.put(s.path, Integer.valueOf(s.durationMs));
+                    }
+                }
+                try {
+                    JSONObject obj = new JSONObject();
+                    for (Map.Entry<String, Integer> e : durations.entrySet()) {
+                        obj.put(e.getKey(), e.getValue().intValue());
+                    }
+                    getSharedPreferences("simplemusic", MODE_PRIVATE).edit()
+                            .putString("durations", obj.toString()).commit();
+                } catch (Exception e) {
+                    // 缓存保存失败忽略
+                }
+                handler.post(new Runnable() {
+                    public void run() {
+                        if (songAdapter != null) {
+                            songAdapter.notifyDataSetChanged();
+                        }
+                        syncUi();
+                    }
+                });
+            }
+        });
+        thread.setPriority(Thread.MIN_PRIORITY);
+        thread.start();
+    }
+
     private void restoreLastSong() {
         if (service == null || service.getCurrentSong() != null || songs.size() == 0) {
             return;
         }
-        SharedPreferences prefs = getSharedPreferences("simplemusic", Context.MODE_PRIVATE);
+        SharedPreferences prefs = getSharedPreferences("simplemusic", MODE_PRIVATE);
         String lastPath = prefs.getString("lastPath", null);
         int lastPos = prefs.getInt("lastPos", 0);
+        service.setPlaylist(songs);
         int idx = service.indexOfPath(lastPath);
         if (idx >= 0) {
-            // 恢复到上次的歌曲和进度，但不自动播放
             service.loadTrack(idx, false, lastPos);
-            int posInFiltered = filtered.indexOf(Integer.valueOf(idx));
-            if (posInFiltered >= 0) {
-                songListView.setSelection(posInFiltered);
-            }
         }
     }
 
-    // ---------- 列表与过滤 ----------
+    // ---------- 列表数据 ----------
 
-    private void rebuildFilter() {
-        filtered.clear();
+    private Song findSong(String path) {
+        for (int i = 0; i < songs.size(); i++) {
+            if (songs.get(i).path.equals(path)) {
+                return songs.get(i);
+            }
+        }
+        return null;
+    }
+
+    private void rebuildDisplay() {
+        displaySongs.clear();
         if (openPlaylist != null) {
-            // 歌单详情：按歌单顺序列出仍存在的歌曲
             for (int i = 0; i < openPlaylist.paths.size(); i++) {
-                int index = indexOfSongPath(openPlaylist.paths.get(i));
-                if (index < 0) {
-                    continue;
-                }
-                Song s = songs.get(index);
-                if (query.length() == 0
-                        || s.title.toLowerCase().indexOf(query) >= 0
-                        || s.artist.toLowerCase().indexOf(query) >= 0) {
-                    filtered.add(Integer.valueOf(index));
+                Song s = findSong(openPlaylist.paths.get(i));
+                if (s != null) {
+                    displaySongs.add(s);
                 }
             }
+            detailNameView.setText(openPlaylist.name);
+            detailCountView.setText(displaySongs.size() + " 首歌 · 本地歌单");
+            detailCoverView.setText("♫");
+            detailCoverView.setBackgroundDrawable(new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{0xFF880E4F, 0xFF4A148C}));
+            ((GradientDrawable) detailCoverView.getBackground())
+                    .setCornerRadius(dp(12));
         } else {
             for (int i = 0; i < songs.size(); i++) {
                 Song s = songs.get(i);
                 if (query.length() == 0
                         || s.title.toLowerCase().indexOf(query) >= 0
                         || s.artist.toLowerCase().indexOf(query) >= 0) {
-                    filtered.add(Integer.valueOf(i));
+                    displaySongs.add(s);
                 }
+            }
+            if (!scanning && songs.size() > 0) {
+                songCountView.setText(query.length() > 0
+                        ? "找到 " + displaySongs.size() + " 首"
+                        : "共 " + songs.size() + " 首");
             }
         }
         if (songAdapter != null) {
             songAdapter.notifyDataSetChanged();
         }
-        if (!scanning && songs.size() > 0 && openPlaylist == null) {
-            if (query.length() > 0) {
-                statusView.setText("找到 " + filtered.size() + " 首");
-            } else {
-                statusView.setText("共 " + songs.size() + " 首");
-            }
-        }
     }
 
-    private int indexOfSongPath(String path) {
-        for (int i = 0; i < songs.size(); i++) {
-            if (songs.get(i).path.equals(path)) {
-                return i;
+    private void attachSongListListeners(ListView list) {
+        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> parent, View view, int pos, long id) {
+                hideKeyboard();
+                playDisplayAt(pos);
             }
-        }
-        return -1;
+        });
+        list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            public boolean onItemLongClick(AdapterView<?> parent, View view,
+                                           int pos, long id) {
+                if (pos < 0 || pos >= displaySongs.size()) {
+                    return false;
+                }
+                showSongMenu(displaySongs.get(pos));
+                return true;
+            }
+        });
     }
 
-    /** 当前打开歌单里仍存在的歌曲（按歌单顺序）。 */
-    private List<Song> detailSongs() {
-        List<Song> result = new ArrayList<Song>();
-        if (openPlaylist == null) {
-            return result;
+    /** 播放当前展示列表的第 pos 首，队列即当前列表（歌单/全部/搜索结果）。 */
+    private void playDisplayAt(int pos) {
+        if (service == null || pos < 0 || pos >= displaySongs.size()) {
+            return;
         }
-        for (int i = 0; i < openPlaylist.paths.size(); i++) {
-            int index = indexOfSongPath(openPlaylist.paths.get(i));
-            if (index >= 0) {
-                result.add(songs.get(index));
-            }
+        List<Song> queue;
+        int queueIndex;
+        if (openPlaylist != null || query.length() > 0) {
+            queue = new ArrayList<Song>(displaySongs);
+            queueIndex = pos;
+        } else {
+            queue = songs;
+            queueIndex = songs.indexOf(displaySongs.get(pos));
         }
-        return result;
+        if (queueIndex < 0) {
+            return;
+        }
+        service.setPlaylist(queue);
+        service.loadTrack(queueIndex, true, 0);
     }
 
     private class SongHolder {
+        TextView cover;
         TextView title;
         TextView artist;
+        TextView duration;
+        TextView eq;
     }
 
     private class SongAdapter extends BaseAdapter {
         public int getCount() {
-            return filtered.size();
+            return displaySongs.size();
         }
 
         public Object getItem(int position) {
-            return songs.get(filtered.get(position).intValue());
+            return displaySongs.get(position);
         }
 
         public long getItemId(int position) {
-            return filtered.get(position).intValue();
+            return position;
         }
 
         public View getView(int position, View convertView, ViewGroup parent) {
@@ -806,34 +1362,100 @@ public class MainActivity extends Activity implements MusicService.Listener {
             LinearLayout row;
             if (convertView == null) {
                 row = new LinearLayout(MainActivity.this);
-                row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(dp(12), dp(9), dp(12), dp(9));
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(12), dp(8), dp(6), dp(8));
                 holder = new SongHolder();
-                holder.title = makeText("", 18, COLOR_TEXT);
+                holder.cover = makeCover(45, 18);
+                row.addView(holder.cover);
+                LinearLayout texts = new LinearLayout(MainActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                texts.setPadding(dp(12), 0, dp(8), 0);
+                holder.title = makeText("", 16, COLOR_TEXT);
                 holder.title.setSingleLine(true);
-                holder.artist = makeText("", 14, COLOR_SUB);
+                texts.addView(holder.title);
+                holder.artist = makeText("", 12, COLOR_SUB);
                 holder.artist.setSingleLine(true);
-                row.addView(holder.title);
-                row.addView(holder.artist);
+                holder.artist.setPadding(0, dp(3), 0, 0);
+                texts.addView(holder.artist);
+                row.addView(texts, weightParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                holder.eq = makeText("♪", 15, COLOR_ACCENT);
+                holder.eq.setPadding(0, 0, dp(6), 0);
+                row.addView(holder.eq);
+                holder.duration = makeText("", 12, COLOR_FAINT);
+                row.addView(holder.duration);
+                Button dots = makeIconButton("···", 16);
+                dots.setTag(holder);
+                dots.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        SongHolder h = (SongHolder) v.getTag();
+                        if (h.title.getTag() instanceof Song) {
+                            showSongMenu((Song) h.title.getTag());
+                        }
+                    }
+                });
+                row.addView(dots);
                 row.setTag(holder);
             } else {
                 row = (LinearLayout) convertView;
                 holder = (SongHolder) row.getTag();
             }
-            int index = filtered.get(position).intValue();
-            Song song = songs.get(index);
+            Song song = displaySongs.get(position);
+            holder.title.setTag(song);
             boolean isCurrent = service != null
                     && service.getCurrentSong() != null
                     && song.path.equals(service.getCurrentSong().path);
-            holder.title.setText((isCurrent ? "\u00BB " : "") + song.title);
+            styleCover(holder.cover, song, 8);
+            holder.title.setText(song.title);
             holder.title.setTextColor(isCurrent ? COLOR_ACCENT : COLOR_TEXT);
             holder.artist.setText(song.displayArtist());
-            row.setBackgroundColor(isCurrent ? COLOR_HIGHLIGHT_BG : COLOR_BG);
+            holder.eq.setVisibility(isCurrent ? View.VISIBLE : View.INVISIBLE);
+            holder.duration.setText(song.durationMs > 0
+                    ? formatTime(song.durationMs) : "");
+            row.setBackgroundColor(isCurrent ? COLOR_SURFACE : COLOR_BG);
             return row;
         }
     }
 
-    // ---------- 自定义歌单 ----------
+    // ---------- 歌单 / 收藏 / 最近 ----------
+
+    private List<String> loadPathList(String key) {
+        List<String> result = new ArrayList<String>();
+        String json = getSharedPreferences("simplemusic", MODE_PRIVATE)
+                .getString(key, null);
+        if (json == null) {
+            return result;
+        }
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                result.add(arr.getString(i));
+            }
+        } catch (Exception e) {
+            // 损坏数据返回空
+        }
+        return result;
+    }
+
+    private void savePathList(String key, List<String> paths) {
+        JSONArray arr = new JSONArray();
+        for (int i = 0; i < paths.size(); i++) {
+            arr.put(paths.get(i));
+        }
+        getSharedPreferences("simplemusic", MODE_PRIVATE).edit()
+                .putString(key, arr.toString()).commit();
+    }
+
+    private int countExisting(List<String> paths) {
+        int count = 0;
+        for (int i = 0; i < paths.size(); i++) {
+            if (findSong(paths.get(i)) != null) {
+                count++;
+            }
+        }
+        return count;
+    }
 
     private void refreshPlaylistList() {
         if (playlistAdapter != null) {
@@ -845,213 +1467,40 @@ public class MainActivity extends Activity implements MusicService.Listener {
         }
     }
 
-    private void openPlaylist(PlaylistStore.Playlist playlist) {
-        openPlaylist = playlist;
-        detailTitleView.setText(playlist.name);
-        rebuildFilter();
-        showTab(TAB_PLAYLISTS);
-        if (detailSongs().size() == 0) {
-            Toast.makeText(this, "歌单是空的：长按歌曲可添加到歌单",
-                    Toast.LENGTH_LONG).show();
+    private void refreshMineCounts() {
+        if (mineRecentSub != null) {
+            mineRecentSub.setText(recent.size() == 0
+                    ? "听过的歌都在这里"
+                    : countExisting(recent) + " 首 · 最近听过的歌");
         }
+        if (mineFavSub != null) {
+            mineFavSub.setText(favorites.size() == 0
+                    ? "点 ♡ 收藏的歌曲"
+                    : countExisting(favorites) + " 首 · 点 ♡ 收藏的歌曲");
+        }
+    }
+
+    private void openPlaylist(PlaylistStore.Playlist playlist, boolean virtual) {
+        openPlaylist = playlist;
+        openPlaylistVirtual = virtual;
+        rebuildDisplay();
+        showTab(currentTab);
+        if (displaySongs.size() == 0) {
+            toast("这个歌单还是空的，长按歌曲添加到歌单");
+        }
+    }
+
+    private void openVirtualPlaylist(String name, List<String> paths) {
+        PlaylistStore.Playlist virtual = new PlaylistStore.Playlist(name);
+        virtual.paths.addAll(paths);
+        openPlaylist(virtual, true);
     }
 
     private void closePlaylist() {
         openPlaylist = null;
-        rebuildFilter();
-        showTab(TAB_PLAYLISTS);
-    }
-
-    private void playOpenPlaylist(int startIndex) {
-        if (service == null || openPlaylist == null) {
-            return;
-        }
-        List<Song> queue = detailSongs();
-        if (queue.size() == 0) {
-            Toast.makeText(this, "歌单是空的", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        service.setPlaylist(queue);
-        service.loadTrack(Math.min(startIndex, queue.size() - 1), true, 0);
-    }
-
-    private void savePlaylists() {
-        PlaylistStore.save(this, playlists);
-        refreshPlaylistList();
-    }
-
-    private PlaylistStore.Playlist findPlaylist(String name) {
-        for (int i = 0; i < playlists.size(); i++) {
-            if (playlists.get(i).name.equals(name)) {
-                return playlists.get(i);
-            }
-        }
-        return null;
-    }
-
-    /** 新建歌单对话框；songToAdd 非空时建好后把这首歌加进去。 */
-    private void showCreatePlaylistDialog(final Song songToAdd) {
-        final EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setHint("歌单名称，如：杨宗纬精选");
-        new AlertDialog.Builder(this)
-                .setTitle("新建歌单")
-                .setView(input)
-                .setPositiveButton("创建", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) {
-                        String name = input.getText().toString().trim();
-                        if (name.length() == 0) {
-                            Toast.makeText(MainActivity.this, "歌单名称不能为空",
-                                    Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        if (findPlaylist(name) != null) {
-                            Toast.makeText(MainActivity.this, "已有同名歌单",
-                                    Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        PlaylistStore.Playlist playlist =
-                                new PlaylistStore.Playlist(name);
-                        playlists.add(playlist);
-                        if (songToAdd != null) {
-                            playlist.paths.add(songToAdd.path);
-                        }
-                        savePlaylists();
-                        Toast.makeText(MainActivity.this,
-                                songToAdd != null
-                                        ? "已创建「" + name + "」并加入歌曲"
-                                        : "已创建歌单「" + name + "」",
-                                Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    private void showAddToPlaylistDialog(final Song song) {
-        final String[] names = new String[playlists.size() + 1];
-        for (int i = 0; i < playlists.size(); i++) {
-            PlaylistStore.Playlist p = playlists.get(i);
-            names[i] = p.name + (p.contains(song.path) ? "（已在歌单中）" : "");
-        }
-        names[playlists.size()] = "＋ 新建歌单并添加";
-        new AlertDialog.Builder(this)
-                .setTitle("添加到歌单")
-                .setItems(names, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) {
-                        if (which == playlists.size()) {
-                            showCreatePlaylistDialog(song);
-                            return;
-                        }
-                        PlaylistStore.Playlist playlist = playlists.get(which);
-                        if (playlist.contains(song.path)) {
-                            Toast.makeText(MainActivity.this,
-                                    "这首歌已在「" + playlist.name + "」里",
-                                    Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        playlist.paths.add(song.path);
-                        savePlaylists();
-                        Toast.makeText(MainActivity.this,
-                                "已加入「" + playlist.name + "」",
-                                Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .show();
-    }
-
-    private void showSongMenu(final Song song) {
-        final boolean inDetail = openPlaylist != null;
-        String[] items = inDetail
-                ? new String[]{"添加到歌单…", "从本歌单移除"}
-                : new String[]{"添加到歌单…"};
-        new AlertDialog.Builder(this)
-                .setTitle(song.title)
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) {
-                        if (which == 0) {
-                            showAddToPlaylistDialog(song);
-                        } else if (inDetail) {
-                            openPlaylist.paths.remove(song.path);
-                            savePlaylists();
-                            rebuildFilter();
-                            Toast.makeText(MainActivity.this, "已从歌单移除",
-                                    Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                })
-                .show();
-    }
-
-    private void showPlaylistMenu(final PlaylistStore.Playlist playlist) {
-        String[] items = new String[]{"播放全部", "重命名", "删除歌单"};
-        new AlertDialog.Builder(this)
-                .setTitle(playlist.name)
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) {
-                        if (which == 0) {
-                            openPlaylist(playlist);
-                            playOpenPlaylist(0);
-                        } else if (which == 1) {
-                            showRenamePlaylistDialog(playlist);
-                        } else {
-                            showDeletePlaylistDialog(playlist);
-                        }
-                    }
-                })
-                .show();
-    }
-
-    private void showRenamePlaylistDialog(final PlaylistStore.Playlist playlist) {
-        final EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setText(playlist.name);
-        input.setSelection(playlist.name.length());
-        new AlertDialog.Builder(this)
-                .setTitle("重命名歌单")
-                .setView(input)
-                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) {
-                        String name = input.getText().toString().trim();
-                        if (name.length() == 0) {
-                            Toast.makeText(MainActivity.this, "歌单名称不能为空",
-                                    Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        PlaylistStore.Playlist same = findPlaylist(name);
-                        if (same != null && same != playlist) {
-                            Toast.makeText(MainActivity.this, "已有同名歌单",
-                                    Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        playlist.name = name;
-                        savePlaylists();
-                        if (openPlaylist == playlist) {
-                            detailTitleView.setText(name);
-                        }
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    private void showDeletePlaylistDialog(final PlaylistStore.Playlist playlist) {
-        new AlertDialog.Builder(this)
-                .setTitle("删除歌单")
-                .setMessage("确定删除「" + playlist.name + "」吗？歌曲文件本身不会被删除。")
-                .setPositiveButton("删除", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) {
-                        playlists.remove(playlist);
-                        if (openPlaylist == playlist) {
-                            openPlaylist = null;
-                            rebuildFilter();
-                        }
-                        savePlaylists();
-                        showTab(TAB_PLAYLISTS);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        openPlaylistVirtual = false;
+        rebuildDisplay();
+        showTab(currentTab);
     }
 
     private class PlaylistAdapter extends BaseAdapter {
@@ -1068,36 +1517,363 @@ public class MainActivity extends Activity implements MusicService.Listener {
         }
 
         public View getView(int position, View convertView, ViewGroup parent) {
-            SongHolder holder;
             LinearLayout row;
+            TextView cover;
+            TextView name;
+            TextView count;
             if (convertView == null) {
                 row = new LinearLayout(MainActivity.this);
-                row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(dp(12), dp(10), dp(12), dp(10));
-                holder = new SongHolder();
-                holder.title = makeText("", 18, COLOR_TEXT);
-                holder.title.setSingleLine(true);
-                holder.artist = makeText("", 14, COLOR_SUB);
-                holder.artist.setSingleLine(true);
-                row.addView(holder.title);
-                row.addView(holder.artist);
-                row.setTag(holder);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(12), dp(9), dp(14), dp(9));
+                row.setBackgroundColor(COLOR_BG);
+                cover = makeCover(51, 21);
+                cover.setText("♫");
+                row.addView(cover);
+                LinearLayout texts = new LinearLayout(MainActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                texts.setPadding(dp(12), 0, 0, 0);
+                name = makeText("", 16, COLOR_TEXT);
+                name.setSingleLine(true);
+                texts.addView(name);
+                count = makeText("", 12, COLOR_SUB);
+                count.setPadding(0, dp(3), 0, 0);
+                texts.addView(count);
+                row.addView(texts, weightParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                row.addView(makeText("›", 18, 0xFF666666));
+                row.setTag(new TextView[]{cover, name, count});
             } else {
                 row = (LinearLayout) convertView;
-                holder = (SongHolder) row.getTag();
+                TextView[] views = (TextView[]) row.getTag();
+                cover = views[0];
+                name = views[1];
+                count = views[2];
             }
             PlaylistStore.Playlist playlist = playlists.get(position);
-            holder.title.setText(playlist.name);
-            holder.title.setTextColor(COLOR_TEXT);
-            int existing = 0;
-            for (int i = 0; i < playlist.paths.size(); i++) {
-                if (indexOfSongPath(playlist.paths.get(i)) >= 0) {
-                    existing++;
-                }
-            }
-            holder.artist.setText(existing + " 首歌 · 长按可重命名/删除");
-            row.setBackgroundColor(COLOR_BG);
+            int color = COVER_COLORS[position % COVER_COLORS.length];
+            GradientDrawable gradient = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{color, COLOR_BG});
+            gradient.setCornerRadius(dp(10));
+            cover.setBackgroundDrawable(gradient);
+            name.setText(playlist.name);
+            count.setText(countExisting(playlist.paths) + " 首歌");
             return row;
+        }
+    }
+
+    private void savePlaylists() {
+        PlaylistStore.save(this, playlists);
+        refreshPlaylistList();
+        if (openPlaylist != null) {
+            rebuildDisplay();
+        }
+    }
+
+    private PlaylistStore.Playlist findPlaylist(String name) {
+        for (int i = 0; i < playlists.size(); i++) {
+            if (playlists.get(i).name.equals(name)) {
+                return playlists.get(i);
+            }
+        }
+        return null;
+    }
+
+    private void showCreatePlaylistDialog(final Song songToAdd) {
+        final EditText input = new EditText(this);
+        input.setHint("歌单名称，如：开车听");
+        input.setSingleLine(true);
+        new AlertDialog.Builder(this)
+                .setTitle("新建歌单")
+                .setView(input)
+                .setPositiveButton("创建", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        String name = input.getText().toString().trim();
+                        if (name.length() == 0) {
+                            toast("歌单名称不能为空");
+                            return;
+                        }
+                        if (findPlaylist(name) != null) {
+                            toast("已经有同名歌单了");
+                            return;
+                        }
+                        PlaylistStore.Playlist playlist =
+                                new PlaylistStore.Playlist(name);
+                        playlists.add(playlist);
+                        if (songToAdd != null) {
+                            playlist.paths.add(songToAdd.path);
+                            toast("已添加到歌单「" + name + "」");
+                        }
+                        savePlaylists();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showAddToPlaylistDialog(final Song song) {
+        String[] items = new String[playlists.size() + 1];
+        for (int i = 0; i < playlists.size(); i++) {
+            PlaylistStore.Playlist p = playlists.get(i);
+            items[i] = p.name + (p.paths.contains(song.path) ? "（已在歌单中）" : "");
+        }
+        items[playlists.size()] = "＋ 新建歌单并添加";
+        new AlertDialog.Builder(this)
+                .setTitle("添加到歌单：" + song.title)
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == playlists.size()) {
+                            showCreatePlaylistDialog(song);
+                            return;
+                        }
+                        PlaylistStore.Playlist p = playlists.get(which);
+                        if (p.paths.contains(song.path)) {
+                            toast("这首歌已经在「" + p.name + "」里了");
+                        } else {
+                            p.paths.add(song.path);
+                            savePlaylists();
+                            toast("已添加到歌单「" + p.name + "」");
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private void showSongMenu(final Song song) {
+        final boolean inOpenPlaylist = openPlaylist != null
+                && openPlaylist.paths.contains(song.path);
+        final boolean isFavorite = favorites.contains(song.path);
+        List<String> items = new ArrayList<String>();
+        items.add("添加到歌单…");
+        items.add(isFavorite ? "取消喜欢" : "我喜欢");
+        if (inOpenPlaylist && !openPlaylistVirtual) {
+            items.add("从当前歌单移除");
+        }
+        items.add("歌曲信息");
+        new AlertDialog.Builder(this)
+                .setTitle(song.title)
+                .setItems(items.toArray(new String[items.size()]),
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (which == 0) {
+                                    showAddToPlaylistDialog(song);
+                                } else if (which == 1) {
+                                    toggleFavorite(song);
+                                } else if (inOpenPlaylist && !openPlaylistVirtual
+                                        && which == 2) {
+                                    openPlaylist.paths.remove(song.path);
+                                    savePlaylists();
+                                    toast("已从歌单移除（文件还在内存卡里）");
+                                } else {
+                                    showSongInfo(song);
+                                }
+                            }
+                        })
+                .show();
+    }
+
+    private void showSongInfo(Song song) {
+        String info = "歌名：" + song.title
+                + "\n歌手：" + song.displayArtist()
+                + (song.durationMs > 0
+                        ? "\n时长：" + formatTime(song.durationMs) : "")
+                + "\n文件：" + song.path
+                + "\n歌词：" + (song.lrcFile() != null
+                        ? song.lrcFile().getName() : "未找到同名 .lrc");
+        new AlertDialog.Builder(this)
+                .setTitle("歌曲信息")
+                .setMessage(info)
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    private void showPlaylistMenu(final PlaylistStore.Playlist playlist) {
+        String[] items = {"播放全部", "重命名", "删除歌单"};
+        new AlertDialog.Builder(this)
+                .setTitle(playlist.name)
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            openPlaylist(playlist, false);
+                            playDisplayAt(0);
+                        } else if (which == 1) {
+                            showRenamePlaylistDialog(playlist);
+                        } else {
+                            new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("删除歌单「" + playlist.name + "」？")
+                                    .setMessage("只删歌单，内存卡里的歌曲文件不会被删除。")
+                                    .setPositiveButton("删除",
+                                            new DialogInterface.OnClickListener() {
+                                                public void onClick(
+                                                        DialogInterface d, int w) {
+                                                    playlists.remove(playlist);
+                                                    if (openPlaylist == playlist) {
+                                                        openPlaylist = null;
+                                                        rebuildDisplay();
+                                                        showTab(currentTab);
+                                                    }
+                                                    savePlaylists();
+                                                    toast("歌单已删除");
+                                                }
+                                            })
+                                    .setNegativeButton("取消", null)
+                                    .show();
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private void showRenamePlaylistDialog(final PlaylistStore.Playlist playlist) {
+        final EditText input = new EditText(this);
+        input.setText(playlist.name);
+        input.setSingleLine(true);
+        input.setSelection(playlist.name.length());
+        new AlertDialog.Builder(this)
+                .setTitle("重命名歌单")
+                .setView(input)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        String name = input.getText().toString().trim();
+                        if (name.length() == 0) {
+                            toast("歌单名称不能为空");
+                            return;
+                        }
+                        PlaylistStore.Playlist existing = findPlaylist(name);
+                        if (existing != null && existing != playlist) {
+                            toast("已经有同名歌单了");
+                            return;
+                        }
+                        playlist.name = name;
+                        savePlaylists();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void toggleFavorite() {
+        Song cur = service != null ? service.getCurrentSong() : null;
+        if (cur != null) {
+            toggleFavorite(cur);
+        }
+    }
+
+    private void toggleFavorite(Song song) {
+        if (favorites.contains(song.path)) {
+            favorites.remove(song.path);
+            toast("已取消喜欢");
+        } else {
+            favorites.add(0, song.path);
+            toast("已加入我喜欢");
+        }
+        savePathList("favorites", favorites);
+        refreshMineCounts();
+        updateLikeButton();
+        if (openPlaylistVirtual && openPlaylist != null
+                && "我喜欢".equals(openPlaylist.name)) {
+            openPlaylist.paths.clear();
+            openPlaylist.paths.addAll(favorites);
+            rebuildDisplay();
+        }
+    }
+
+    private void updateLikeButton() {
+        Song cur = service != null ? service.getCurrentSong() : null;
+        boolean liked = cur != null && favorites.contains(cur.path);
+        likeButton.setText(liked ? "♥" : "♡");
+        likeButton.setTextColor(liked ? COLOR_ACCENT : 0xFFDDDDDD);
+    }
+
+    private void showQueueDialog() {
+        if (service == null || service.getPlaylist().size() == 0) {
+            toast("播放队列是空的");
+            return;
+        }
+        final List<Song> queue = service.getPlaylist();
+        String[] items = new String[queue.size()];
+        for (int i = 0; i < queue.size(); i++) {
+            Song s = queue.get(i);
+            items[i] = (i == service.getCurrentIndex() ? "♪ " : "")
+                    + s.title + " - " + s.displayArtist();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("播放队列（" + queue.size() + " 首）")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        service.loadTrack(which, true, 0);
+                    }
+                })
+                .show();
+    }
+
+    // ---------- 歌词 ----------
+
+    private void loadLyrics(final Song song) {
+        lyricSongPath = song.path;
+        lyricLines = new ArrayList<LrcParser.Line>();
+        currentLyricIndex = -1;
+        if (lyricAdapter != null) {
+            lyricAdapter.notifyDataSetChanged();
+        }
+        updateLyricEmpty();
+        File lrc = song.lrcFile();
+        if (lrc == null) {
+            return;
+        }
+        final File lrcFile = lrc;
+        Thread thread = new Thread(new Runnable() {
+            public void run() {
+                final List<LrcParser.Line> parsed = LrcParser.parse(lrcFile);
+                handler.post(new Runnable() {
+                    public void run() {
+                        if (!song.path.equals(lyricSongPath)) {
+                            return;
+                        }
+                        lyricLines = parsed;
+                        currentLyricIndex = -1;
+                        lyricAdapter.notifyDataSetChanged();
+                        updateLyricEmpty();
+                        if (service != null) {
+                            updateLyricHighlight(service.getPosition(), true);
+                        }
+                    }
+                });
+            }
+        });
+        thread.setPriority(Thread.MIN_PRIORITY);
+        thread.start();
+    }
+
+    private void updateLyricEmpty() {
+        if (lyricEmptyView != null) {
+            lyricEmptyView.setVisibility(
+                    lyricLines.size() == 0 ? View.VISIBLE : View.GONE);
+            lyricListView.setVisibility(
+                    lyricLines.size() == 0 ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private void updateLyricHighlight(int positionMs, boolean force) {
+        if (lyricLines.size() == 0 || lyricLines.get(0).timeMs < 0) {
+            return;
+        }
+        int index = -1;
+        for (int i = 0; i < lyricLines.size(); i++) {
+            if (lyricLines.get(i).timeMs <= positionMs) {
+                index = i;
+            } else {
+                break;
+            }
+        }
+        if (index != currentLyricIndex || force) {
+            currentLyricIndex = index;
+            lyricAdapter.notifyDataSetChanged();
+            if (index >= 0 && nowPlayingOpen && showingLyrics) {
+                lyricListView.smoothScrollToPosition(
+                        Math.min(lyricLines.size() - 1, index + 2));
+            }
         }
     }
 
@@ -1115,132 +1891,68 @@ public class MainActivity extends Activity implements MusicService.Listener {
         }
 
         public View getView(int position, View convertView, ViewGroup parent) {
-            TextView t;
+            TextView text;
             if (convertView == null) {
-                t = new TextView(MainActivity.this);
-                t.setGravity(Gravity.CENTER);
-                t.setPadding(dp(12), dp(7), dp(12), dp(7));
+                text = new TextView(MainActivity.this);
+                text.setGravity(Gravity.CENTER);
+                text.setPadding(dp(24), dp(9), dp(24), dp(9));
             } else {
-                t = (TextView) convertView;
+                text = (TextView) convertView;
             }
-            boolean isCurrent = position == currentLyricIndex;
-            String text = lyricLines.get(position).text;
-            t.setText(text.length() > 0 ? text : " ");
-            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCurrent ? 21 : 17);
-            t.setTextColor(isCurrent ? COLOR_ACCENT : 0xFFCCCCCC);
-            t.setTypeface(isCurrent ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            t.setBackgroundColor(isCurrent ? COLOR_HIGHLIGHT_BG : COLOR_BG);
-            return t;
+            LrcParser.Line line = lyricLines.get(position);
+            text.setText(line.text.length() > 0 ? line.text : " ");
+            if (line.timeMs >= 0 && position == currentLyricIndex) {
+                text.setTextColor(COLOR_ACCENT);
+                text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+                text.setTypeface(Typeface.DEFAULT_BOLD);
+            } else {
+                text.setTextColor(0xFF8A8A8A);
+                text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                text.setTypeface(Typeface.DEFAULT);
+            }
+            return text;
         }
     }
 
-    // ---------- 歌词 ----------
+    // ---------- 状态同步 ----------
 
-    private void loadLyrics(final Song song) {
-        lyricSongPath = song.path;
-        lyricLines = new ArrayList<LrcParser.Line>();
-        currentLyricIndex = -1;
-        lyricAdapter.notifyDataSetChanged();
-        updateLyricEmptyVisibility();
-        Thread thread = new Thread(new Runnable() {
-            public void run() {
-                final List<LrcParser.Line> lines = LrcParser.parse(song.lrcFile());
-                handler.post(new Runnable() {
-                    public void run() {
-                        if (!song.path.equals(lyricSongPath)) {
-                            return; // 已经切歌，丢弃旧结果
-                        }
-                        lyricLines = lines;
-                        currentLyricIndex = -1;
-                        lyricAdapter.notifyDataSetChanged();
-                        updateLyricEmptyVisibility();
-                        if (service != null) {
-                            updateLyricHighlight(service.getPosition(), true);
-                        }
-                    }
-                });
-            }
-        });
-        thread.setPriority(Thread.MIN_PRIORITY);
-        thread.start();
-    }
-
-    private void updateLyricEmptyVisibility() {
-        boolean empty = lyricLines.size() == 0;
-        lyricEmptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
-        lyricListView.setVisibility(empty ? View.GONE : View.VISIBLE);
-    }
-
-    private void updateLyricHighlight(int positionMs, boolean force) {
-        if (lyricLines.size() == 0) {
+    private void syncUi() {
+        if (miniTitleView == null) {
             return;
         }
-        if (lyricLines.get(0).timeMs < 0) {
-            // 纯文本歌词（无时间戳）：静态展示，不高亮、不自动滚动
-            if (currentLyricIndex != -1) {
-                currentLyricIndex = -1;
-                lyricAdapter.notifyDataSetChanged();
-            }
-            return;
-        }
-        int idx = -1;
-        int lo = 0;
-        int hi = lyricLines.size() - 1;
-        while (lo <= hi) {
-            int mid = (lo + hi) / 2;
-            if (lyricLines.get(mid).timeMs <= positionMs) {
-                idx = mid;
-                lo = mid + 1;
-            } else {
-                hi = mid - 1;
-            }
-        }
-        if (idx != currentLyricIndex || force) {
-            currentLyricIndex = idx;
-            lyricAdapter.notifyDataSetChanged();
-            if (idx >= 0 && showingLyrics) {
-                lyricListView.setSelection(Math.max(0, idx - 2));
-            }
-        }
-    }
-
-    // ---------- 播放状态同步 ----------
-
-    public void onTrackChanged(int index) {
         Song cur = service != null ? service.getCurrentSong() : null;
-        if (cur != null) {
-            loadLyrics(cur);
+        boolean playing = service != null && service.isPlaying();
+        if (cur == null) {
+            miniTitleView.setText("未选择歌曲");
+            miniArtistView.setText("点歌曲开始播放");
+            styleCover(miniCoverView, null, 8);
+            npTitleView.setText("未选择歌曲");
+            npArtistView.setText("");
+            bigCoverView.setText("♪");
+            bigCoverView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 64);
+            bigCoverView.setBackgroundDrawable(rounded(0xFF37474F, 16));
+        } else {
+            miniTitleView.setText(cur.title);
+            miniArtistView.setText(cur.displayArtist());
+            styleCover(miniCoverView, cur, 8);
+            npTitleView.setText(cur.title);
+            npArtistView.setText(cur.displayArtist());
+            bigCoverView.setText("♪\n" + cur.displayArtist() + "\n点封面看歌词");
+            bigCoverView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+            GradientDrawable gradient = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{coverColor(cur), COLOR_BG});
+            gradient.setCornerRadius(dp(16));
+            bigCoverView.setBackgroundDrawable(gradient);
         }
+        npFromView.setText(openPlaylist != null ? openPlaylist.name : "全部歌曲");
+        miniPlayView.setPlaying(playing);
+        npPlayView.setPlaying(playing);
+        updateModeButton();
+        updateLikeButton();
         if (songAdapter != null) {
             songAdapter.notifyDataSetChanged();
         }
-        syncUi();
-    }
-
-    public void onStateChanged() {
-        syncUi();
-    }
-
-    public void onError(String message) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-    }
-
-    private void syncUi() {
-        if (nowTitleView == null) {
-            return;
-        }
-        Song cur = service != null ? service.getCurrentSong() : null;
-        if (cur != null) {
-            nowTitleView.setText(cur.title);
-            nowArtistView.setText(cur.displayArtist());
-        } else {
-            nowTitleView.setText("未选择歌曲");
-            nowArtistView.setText(songs.size() > 0
-                    ? "点歌单里的歌曲开始播放" : "内存卡里没找到歌曲");
-        }
-        boolean playing = service != null && service.isPlaying();
-        playButton.setText(playing ? "暂停" : "播放");
-        updateModeButton();
         updateProgress();
     }
 
@@ -1250,43 +1962,154 @@ public class MainActivity extends Activity implements MusicService.Listener {
         }
         int duration = service.getDuration();
         int position = service.getPosition();
-        totalTimeView.setText(formatTime(duration));
         if (!draggingSeek) {
+            seekBar.setProgress(duration > 0
+                    ? (int) ((long) position * 1000 / duration) : 0);
             curTimeView.setText(formatTime(position));
-            if (duration > 0) {
-                seekBar.setProgress((int) ((long) position * 1000 / duration));
-            } else {
-                seekBar.setProgress(0);
-            }
         }
-        if (service.isPlaying()) {
-            updateLyricHighlight(position, false);
-            tickCount++;
-            if (tickCount % 10 == 0) {
-                service.saveState(); // 每 5 秒记住一次进度
-            }
+        totalTimeView.setText(formatTime(duration));
+        int trackWidth = miniProgressTrack.getWidth();
+        if (trackWidth > 0) {
+            int fillWidth = duration > 0
+                    ? (int) ((long) trackWidth * position / duration) : 0;
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                    fillWidth, ViewGroup.LayoutParams.MATCH_PARENT);
+            miniProgressFill.setLayoutParams(params);
         }
-        // 播放/暂停按钮状态可能被音频焦点等外部事件改变，保持同步
         boolean playing = service.isPlaying();
-        String expected = playing ? "暂停" : "播放";
-        if (!expected.equals(playButton.getText().toString())) {
-            playButton.setText(expected);
+        miniPlayView.setPlaying(playing);
+        npPlayView.setPlaying(playing);
+        updateLyricHighlight(position, false);
+    }
+
+    // ---------- MusicService.Listener ----------
+
+    public void onTrackChanged(int index) {
+        handler.post(new Runnable() {
+            public void run() {
+                Song cur = service != null ? service.getCurrentSong() : null;
+                if (cur != null) {
+                    loadLyrics(cur);
+                    recent.remove(cur.path);
+                    recent.add(0, cur.path);
+                    while (recent.size() > 50) {
+                        recent.remove(recent.size() - 1);
+                    }
+                    savePathList("recent", recent);
+                    refreshMineCounts();
+                    if (openPlaylistVirtual && openPlaylist != null
+                            && "最近播放".equals(openPlaylist.name)) {
+                        openPlaylist.paths.clear();
+                        openPlaylist.paths.addAll(recent);
+                        rebuildDisplay();
+                    }
+                }
+                setShowingLyrics(false);
+                syncUi();
+            }
+        });
+    }
+
+    public void onStateChanged() {
+        handler.post(new Runnable() {
+            public void run() {
+                syncUi();
+            }
+        });
+    }
+
+    public void onError(final String message) {
+        handler.post(new Runnable() {
+            public void run() {
+                Toast.makeText(MainActivity.this, message,
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    // ---------- 自绘播放/切歌按钮（不依赖字体字形） ----------
+
+    private class PlayPauseView extends View {
+        private final boolean filled;
+        private boolean playing = false;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        PlayPauseView(Context context, int sizePx, boolean filled) {
+            super(context);
+            this.filled = filled;
+            setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
+            setBackgroundDrawable(buttonBackground(
+                    Color.TRANSPARENT, COLOR_PRESSED, 40));
+        }
+
+        void setPlaying(boolean playing) {
+            if (this.playing != playing) {
+                this.playing = playing;
+                invalidate();
+            }
+        }
+
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float r = Math.min(w, h) / 2f - dp(1);
+            if (filled) {
+                paint.setColor(COLOR_ACCENT);
+                canvas.drawCircle(cx, cy, r, paint);
+                paint.setColor(COLOR_BG);
+            } else {
+                paint.setColor(COLOR_TEXT);
+            }
+            float icon = r * 0.52f;
+            if (playing) {
+                float barW = icon * 0.36f;
+                float gap = icon * 0.34f;
+                canvas.drawRect(cx - gap - barW, cy - icon,
+                        cx - gap, cy + icon, paint);
+                canvas.drawRect(cx + gap, cy - icon,
+                        cx + gap + barW, cy + icon, paint);
+            } else {
+                Path path = new Path();
+                path.moveTo(cx - icon * 0.72f, cy - icon);
+                path.lineTo(cx - icon * 0.72f, cy + icon);
+                path.lineTo(cx + icon * 0.95f, cy);
+                path.close();
+                canvas.drawPath(path, paint);
+            }
         }
     }
 
-    private String formatTime(int ms) {
-        if (ms < 0) ms = 0;
-        int totalSec = ms / 1000;
-        int h = totalSec / 3600;
-        int m = (totalSec % 3600) / 60;
-        int s = totalSec % 60;
-        if (h > 0) {
-            return h + ":" + pad2(m) + ":" + pad2(s);
-        }
-        return m + ":" + pad2(s);
-    }
+    private class SkipView extends View {
+        private final boolean next;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    private String pad2(int v) {
-        return v < 10 ? "0" + v : String.valueOf(v);
+        SkipView(Context context, int sizePx, boolean next) {
+            super(context);
+            this.next = next;
+            setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
+            setBackgroundDrawable(buttonBackground(
+                    Color.TRANSPARENT, COLOR_PRESSED, 30));
+        }
+
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float icon = dp(11);
+            paint.setColor(0xFFEEEEEE);
+            float dir = next ? 1f : -1f;
+            Path path = new Path();
+            path.moveTo(cx - dir * icon * 0.95f, cy - icon);
+            path.lineTo(cx - dir * icon * 0.95f, cy + icon);
+            path.lineTo(cx + dir * icon * 0.45f, cy);
+            path.close();
+            canvas.drawPath(path, paint);
+            float barX = cx + dir * icon * 0.62f;
+            canvas.drawRect(Math.min(barX, barX + dir * dp(3)), cy - icon,
+                    Math.max(barX, barX + dir * dp(3)), cy + icon, paint);
+        }
     }
 }
