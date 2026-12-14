@@ -643,16 +643,16 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { scanSongs(); }
                 });
-        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.16 · 连电脑或手机检查新版",
+        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.17 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
                     }
                 });
-        addMenuRow(page, "♥", "关于简听", "版本 v0.16 · 为老手机做的本地播放器",
+        addMenuRow(page, "♥", "关于简听", "版本 v0.17 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.16 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.17 · Android 2.3.5 本地音乐播放器");
                     }
                 });
         android.widget.ScrollView scroll =

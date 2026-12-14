@@ -4,7 +4,7 @@
 纯 Java、零第三方依赖、不用 AndroidX，UI 纯代码构建，APK 约 107 KB。
 
 包名：`com.kenji.simplemusic`，minSdkVersion=10，targetSdkVersion=10。
-当前版本：v0.16（versionCode 16）。
+当前版本：v0.17（versionCode 17）。
 
 ## 功能
 
@@ -29,7 +29,7 @@
 
 ## 安装方法
 
-1. 把 APK（如 `SimpleMusic-v0.16.apk`）拷到手机内存卡里。
+1. 把 APK（如 `SimpleMusic-v0.17.apk`）拷到手机内存卡里。
 2. 手机上打开「设置 → 应用程序」，勾选「未知来源」。
 3. 用文件管理器点这个 APK 安装。
 
@@ -86,7 +86,7 @@ javac（-source 7 -target 7）→ d8 --min-api 10 → aapt2 compile/link →
 不用再拷内存卡。电脑和手机连同一 WiFi，电脑上运行（需 Python 3）：
 
 ```bash
-python3 tools/serve_update.py SimpleMusic-v0.16.apk 16 0.16 "更新说明"
+python3 tools/serve_update.py SimpleMusic-v0.17.apk 17 0.17 "更新说明"
 ```
 
 手机打开简听，进「我的 → 局域网更新」，填脚本打印出的电脑地址
