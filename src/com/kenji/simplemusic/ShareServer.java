@@ -85,6 +85,32 @@ public class ShareServer {
         return ip != null ? ip + ":" + PORT : null;
     }
 
+    /** 本机所有局域网 IPv4 地址（WiFi 网卡 + 热点网卡），带端口。 */
+    public java.util.List<String> addresses() {
+        java.util.List<String> result = new java.util.ArrayList<String>();
+        try {
+            Enumeration<NetworkInterface> interfaces =
+                    NetworkInterface.getNetworkInterfaces();
+            while (interfaces.hasMoreElements()) {
+                NetworkInterface ni = interfaces.nextElement();
+                Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress addr = addrs.nextElement();
+                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
+                        String ip = addr.getHostAddress();
+                        if (!ip.startsWith("169.254.")
+                                && !result.contains(ip + ":" + PORT)) {
+                            result.add(ip + ":" + PORT);
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // 忽略
+        }
+        return result;
+    }
+
     /** 本机局域网 IPv4，优先 192.168.*。 */
     public static String localIp() {
         String fallback = null;

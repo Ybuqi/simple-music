@@ -643,7 +643,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { scanSongs(); }
                 });
-        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.7 · 连电脑或手机检查新版",
+        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.8 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
@@ -653,10 +653,10 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { toggleShareServer(); }
                 });
-        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.7 · 为老手机做的本地播放器",
+        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.8 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.7 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.8 · Android 2.3.5 本地音乐播放器");
                     }
                 });
         View spacer = new View(this);
@@ -994,13 +994,23 @@ public class MainActivity extends Activity implements MusicService.Listener {
             toast("分享启动失败：没连上 WiFi 或端口被占用");
             return;
         }
+        java.util.List<String> all = shareServer.addresses();
+        StringBuilder addrText = new StringBuilder();
+        for (int i = 0; i < all.size(); i++) {
+            if (i > 0) addrText.append("\n");
+            addrText.append(all.get(i));
+        }
+        if (addrText.length() == 0) {
+            addrText.append(address);
+        }
         new AlertDialog.Builder(this)
                 .setTitle("分享更新已开启")
-                .setMessage("让另一台手机连同一个 WiFi，然后二选一：\n\n"
+                .setMessage("让另一台手机连同一个 WiFi（或连本机热点），然后二选一：\n\n"
                         + "1. 对方装了简听：打开「我的 → 局域网更新」，填地址\n"
-                        + address + "\n\n"
-                        + "2. 对方没装简听：浏览器打开\n"
-                        + "http://" + address + "\n"
+                        + addrText + "\n"
+                        + "（多个地址时，填和对方同一网段的那个；"
+                        + "对方连本机热点时一般是 192.168.43.1:8000）\n\n"
+                        + "2. 对方没装简听：浏览器打开 http://上面的地址\n"
                         + "点「下载简听」安装\n\n"
                         + "传完再点一次「分享更新给其他手机」关闭。")
                 .setPositiveButton("知道了", null)
