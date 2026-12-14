@@ -4,3 +4,5 @@ build/
 *.idsig
 .DS_Store
 tools/update_server/
+__pycache__/
+*.pyc
