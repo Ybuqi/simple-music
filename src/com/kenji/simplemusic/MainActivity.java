@@ -628,7 +628,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
         head.addView(sub);
         page.addView(head);
 
-        mineRecentSub = addMenuRow(page, "◷", "最近播放", "听过的歌都在这里",
+        mineRecentSub = addMenuRow(page, "★", "最近播放", "听过的歌都在这里",
                 new View.OnClickListener() {
                     public void onClick(View v) { openVirtualPlaylist("最近播放", recent); }
                 });
@@ -636,20 +636,20 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { openVirtualPlaylist("我喜欢", favorites); }
                 });
-        addMenuRow(page, "↻", "重新扫描", "扫描内存卡里的歌曲",
+        addMenuRow(page, "♫", "重新扫描", "扫描内存卡里的歌曲",
                 new View.OnClickListener() {
                     public void onClick(View v) { scanSongs(); }
                 });
-        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.13 · 连电脑或手机检查新版",
+        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.14 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
                     }
                 });
-        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.13 · 为老手机做的本地播放器",
+        addMenuRow(page, "●", "关于简听", "版本 v0.14 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.13 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.14 · Android 2.3.5 本地音乐播放器");
                     }
                 });
         View spacer = new View(this);
@@ -742,7 +742,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(0xFF181818);
-        String[] icons = {"♪", "☰", "○"};
+        String[] icons = {"♪", "♫", "●"};
         String[] labels = {"歌曲", "歌单", "我的"};
         for (int i = 0; i < 3; i++) {
             final int tab = i;
@@ -768,7 +768,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(dp(6), dp(6), dp(8), dp(2));
-        Button down = makeIconButton("∨", 22);
+        Button down = makeIconButton("▼", 22);
         down.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { closeNowPlaying(); }
         });
@@ -875,7 +875,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
             }
         });
         actions.addView(addButton);
-        Button queueButton = makeIconButton("☰", 20);
+        Button queueButton = makeIconButton("♫", 20);
         queueButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showQueueDialog(); }
         });

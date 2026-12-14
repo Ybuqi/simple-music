@@ -59,10 +59,10 @@ echo "[6/6] apksigner 签名（只启用 v1，Android 2.3.5 只认 v1）"
     --v2-signing-enabled false \
     --v3-signing-enabled false \
     --v4-signing-enabled false \
-    --out build/SimpleMusic-v0.13.apk \
+    --out build/SimpleMusic-v0.14.apk \
     build/aligned.apk
 
-"$BT/apksigner" verify --verbose build/SimpleMusic-v0.13.apk
-"$BT/aapt2" dump badging build/SimpleMusic-v0.13.apk | head -5
-ls -lh build/SimpleMusic-v0.13.apk
-echo "构建完成: build/SimpleMusic-v0.13.apk"
+"$BT/apksigner" verify --verbose build/SimpleMusic-v0.14.apk
+"$BT/aapt2" dump badging build/SimpleMusic-v0.14.apk | head -5
+ls -lh build/SimpleMusic-v0.14.apk
+echo "构建完成: build/SimpleMusic-v0.14.apk"
