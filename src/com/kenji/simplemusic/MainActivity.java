@@ -144,6 +144,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
     private PlayPauseView npPlayView;
     private Button modeButton;
 
+    private ShareServer shareServer;
     private SongAdapter songAdapter;
     private PlaylistAdapter playlistAdapter;
     private LyricAdapter lyricAdapter;
@@ -207,6 +208,9 @@ public class MainActivity extends Activity implements MusicService.Listener {
     }
 
     protected void onDestroy() {
+        if (shareServer != null) {
+            shareServer.stop();
+        }
         if (service != null) {
             service.setListener(null);
             if (!service.isPlaying() && service.getCurrentSong() == null) {
@@ -639,16 +643,20 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { scanSongs(); }
                 });
-        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.6 · 连电脑检查新版",
+        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.7 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
                     }
                 });
-        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.6 · 为老手机做的本地播放器",
+        addMenuRow(page, "⇄", "分享更新给其他手机", "本机开服务，另一台手机连过来更新",
+                new View.OnClickListener() {
+                    public void onClick(View v) { toggleShareServer(); }
+                });
+        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.7 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.6 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.7 · Android 2.3.5 本地音乐播放器");
                     }
                 });
         View spacer = new View(this);
@@ -969,6 +977,40 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         page.addView(controls);
         return page;
+    }
+
+    /** 手机对手机分享更新：本机开 HTTP 服务分享当前 APK，再点一次关闭。 */
+    private void toggleShareServer() {
+        if (shareServer == null) {
+            shareServer = new ShareServer(this);
+        }
+        if (shareServer.isRunning()) {
+            shareServer.stop();
+            toast("分享已关闭");
+            return;
+        }
+        final String address = shareServer.start();
+        if (address == null) {
+            toast("分享启动失败：没连上 WiFi 或端口被占用");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("分享更新已开启")
+                .setMessage("让另一台手机连同一个 WiFi，然后二选一：\n\n"
+                        + "1. 对方装了简听：打开「我的 → 局域网更新」，填地址\n"
+                        + address + "\n\n"
+                        + "2. 对方没装简听：浏览器打开\n"
+                        + "http://" + address + "\n"
+                        + "点「下载简听」安装\n\n"
+                        + "传完再点一次「分享更新给其他手机」关闭。")
+                .setPositiveButton("知道了", null)
+                .setNegativeButton("关闭分享", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        shareServer.stop();
+                        toast("分享已关闭");
+                    }
+                })
+                .show();
     }
 
     // ---------- 导航 ----------
