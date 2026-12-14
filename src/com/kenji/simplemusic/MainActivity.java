@@ -548,7 +548,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
         LinearLayout page = pageLayout();
         LinearLayout bar = appBar();
         bar.setPadding(dp(6), dp(6), dp(8), dp(6));
-        Button back = makeIconButton("〈", 20);
+        Button back = makeIconButton("返回", 15);
         back.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { closePlaylist(); }
         });
@@ -594,7 +594,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
         page.addView(head);
 
         Button playAll = new Button(this);
-        playAll.setText("▶ 播放全部");
+        playAll.setText("播放全部");
         playAll.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         playAll.setTypeface(Typeface.DEFAULT_BOLD);
         playAll.setTextColor(COLOR_BG);
@@ -643,16 +643,16 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { scanSongs(); }
                 });
-        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.15 · 连电脑或手机检查新版",
+        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.16 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
                     }
                 });
-        addMenuRow(page, "♥", "关于简听", "版本 v0.15 · 为老手机做的本地播放器",
+        addMenuRow(page, "♥", "关于简听", "版本 v0.16 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.15 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.16 · Android 2.3.5 本地音乐播放器");
                     }
                 });
         android.widget.ScrollView scroll =
@@ -775,7 +775,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(dp(6), dp(6), dp(8), dp(2));
-        Button down = makeIconButton("▼", 22);
+        Button down = makeIconButton("收起", 15);
         down.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { closeNowPlaying(); }
         });
@@ -813,7 +813,12 @@ public class MainActivity extends Activity implements MusicService.Listener {
         bigCoverView = new TextView(this);
         bigCoverView.setGravity(Gravity.CENTER);
         bigCoverView.setTextColor(Color.WHITE);
-        bigCoverView.setLayoutParams(new LinearLayout.LayoutParams(dp(224), dp(224)));
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int coverSize = Math.min(dp(224),
+                Math.min((int) (screenW * 0.62), (int) (screenH * 0.32)));
+        bigCoverView.setLayoutParams(
+                new LinearLayout.LayoutParams(coverSize, coverSize));
         bigCoverView.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { setShowingLyrics(true); }
         });
