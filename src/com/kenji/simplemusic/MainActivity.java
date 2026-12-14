@@ -21,6 +21,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
@@ -202,6 +203,9 @@ public class MainActivity extends Activity implements MusicService.Listener {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(COLOR_BG);
+        // 根布局可获焦，避免启动时搜索框抢焦点弹输入法
+        root.setFocusable(true);
+        root.setFocusableInTouchMode(true);
 
         // 标题行：应用名 + 状态 + 重新扫描
         LinearLayout titleRow = new LinearLayout(this);
@@ -280,6 +284,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
                     return;
                 }
                 int index = filtered.get(position).intValue();
+                hideKeyboard();
                 service.setPlaylist(songs);
                 service.loadTrack(index, true, 0);
             }
@@ -396,7 +401,16 @@ public class MainActivity extends Activity implements MusicService.Listener {
 
         root.addView(bottom);
         setContentView(root);
+        root.requestFocus();
         showTab(false);
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && searchView != null) {
+            imm.hideSoftInputFromWindow(searchView.getWindowToken(), 0);
+            searchView.clearFocus();
+        }
     }
 
     private LinearLayout.LayoutParams controlParams() {
