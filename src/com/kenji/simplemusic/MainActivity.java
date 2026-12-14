@@ -144,9 +144,6 @@ public class MainActivity extends Activity implements MusicService.Listener {
     private PlayPauseView npPlayView;
     private Button modeButton;
 
-    private static ShareServer shareServer;
-    private static LocalHotspot localHotspot;
-    private static WifiDirectHotspot wifiDirectHotspot;
     private SongAdapter songAdapter;
     private PlaylistAdapter playlistAdapter;
     private LyricAdapter lyricAdapter;
@@ -643,20 +640,16 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { scanSongs(); }
                 });
-        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.12 · 连电脑或手机检查新版",
+        addMenuRow(page, "⇪", "局域网更新", "当前版本 v0.13 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
                     }
                 });
-        addMenuRow(page, "⇄", "分享更新给其他手机", "本机开服务，另一台手机连过来更新",
-                new View.OnClickListener() {
-                    public void onClick(View v) { toggleShareServer(); }
-                });
-        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.12 · 为老手机做的本地播放器",
+        addMenuRow(page, "ⓘ", "关于简听", "版本 v0.13 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.12 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.13 · Android 2.3.5 本地音乐播放器");
                     }
                 });
         View spacer = new View(this);
@@ -977,115 +970,6 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         page.addView(controls);
         return page;
-    }
-
-    /** 手机对手机分享更新：本机开 HTTP 服务分享当前 APK，再点一次关闭。
-     *  Android 8+ 同时开本地热点（快牙式），对方连这个热点即可访问本机；
-     *  手动开的个人热点会挡客户端访问主机端口，不能用。 */
-    private void toggleShareServer() {
-        if (shareServer == null) {
-            shareServer = new ShareServer(this);
-        }
-        if (shareServer.isRunning()) {
-            stopSharing();
-            toast("分享已关闭");
-            return;
-        }
-        startSharing(null);
-    }
-
-    private void startSharing(final String password) {
-        final String address = shareServer.start();
-        if (address == null) {
-            toast("分享启动失败：端口被占用");
-            return;
-        }
-        final ShareServer server = shareServer;
-        Thread selfTestThread = new Thread(new Runnable() {
-            public void run() {
-                final String result = server.selfTest();
-                handler.post(new Runnable() {
-                    public void run() {
-                        Toast.makeText(MainActivity.this, result,
-                                Toast.LENGTH_LONG).show();
-                    }
-                });
-            }
-        });
-        selfTestThread.setPriority(Thread.MIN_PRIORITY);
-        selfTestThread.start();
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            toast("正在开启本地热点…");
-            if (localHotspot == null) {
-                localHotspot = new LocalHotspot(this);
-            }
-            localHotspot.start(new LocalHotspot.Listener() {
-                public void onStarted(String ssid, String password) {
-                    showShareDialog(ssid, password, null);
-                }
-                public void onFailed(int reason) {
-                    showShareDialog(null, null,
-                            "本地热点开启失败（原因码 " + reason + "）。"
-                            + "请确认定位开关已打开、位置权限已授予；"
-                            + "也可以让对方和本机连同一个 WiFi 再试。");
-                }
-                public void onStopped() {
-                }
-            }, handler);
-        } else {
-            showShareDialog(null, null, null);
-        }
-    }
-
-    private void stopSharing() {
-        if (shareServer != null) {
-            shareServer.stop();
-        }
-        if (localHotspot != null) {
-            localHotspot.stop();
-        }
-        if (wifiDirectHotspot != null) {
-            wifiDirectHotspot.stop();
-        }
-    }
-
-    private void showShareDialog(String ssid, String password, String note) {
-        java.util.List<String> all = shareServer.addresses();
-        StringBuilder addrText = new StringBuilder();
-        for (int i = 0; i < all.size(); i++) {
-            if (i > 0) addrText.append("\n");
-            addrText.append(all.get(i));
-        }
-        StringBuilder msg = new StringBuilder();
-        if (ssid != null && ssid.length() > 0) {
-            msg.append("1. 让另一台手机连这个热点：\n")
-               .append("热点名：").append(ssid).append("\n")
-               .append("密码：").append(password).append("\n\n")
-               .append("2. 连上后二选一：\n");
-        } else {
-            msg.append("让另一台手机和本机连同一个 WiFi，然后二选一：\n\n");
-        }
-        msg.append("对方装了简听：打开「我的 → 局域网更新」，填地址\n")
-           .append(addrText.length() > 0 ? addrText.toString() : "（未取到地址）")
-           .append("\n（多个地址时，填和对方同一网段的那个；"
-                   + "对方连本机热点时一般是网段的 .1 地址）\n\n")
-           .append("对方没装简听：浏览器打开 http://上面的地址\n")
-           .append("点「下载简听」安装\n\n");
-        if (note != null) {
-            msg.append(note).append("\n\n");
-        }
-        msg.append("传完再点一次「分享更新给其他手机」关闭。");
-        new AlertDialog.Builder(this)
-                .setTitle("分享更新已开启")
-                .setMessage(msg.toString())
-                .setPositiveButton("知道了", null)
-                .setNegativeButton("关闭分享", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) {
-                        stopSharing();
-                        toast("分享已关闭");
-                    }
-                })
-                .show();
     }
 
     // ---------- 导航 ----------
