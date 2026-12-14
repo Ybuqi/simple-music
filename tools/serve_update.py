@@ -23,6 +23,33 @@ import sys
 
 
 def lan_ip():
+    # 优先挑真正的局域网地址（192.168 / 10 / 172.16-31），
+    # 避开 VPN/TUN 虚拟网卡的 198.18.x.x 和 WSL 的虚拟网段误判。
+    candidates = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in candidates:
+                candidates.append(ip)
+    except OSError:
+        pass
+
+    def score(ip):
+        if ip.startswith("192.168."):
+            return 0
+        if ip.startswith("10."):
+            return 1
+        parts = ip.split(".")
+        if len(parts) == 4 and parts[0] == "172" and parts[1].isdigit() \
+                and 16 <= int(parts[1]) <= 31:
+            return 2
+        return 9
+
+    candidates = [ip for ip in candidates if score(ip) < 9]
+    if candidates:
+        candidates.sort(key=score)
+        return candidates[0]
+
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 80))
@@ -71,6 +98,8 @@ def main():
     print("简听 v%s 更新服务已启动" % version_name)
     print("手机打开简听 -> 点「更新」-> 填： %s:%d" % (ip, port))
     print("（第一次装也可以用手机浏览器打开 http://%s:%d/SimpleMusic-latest.apk 下载）" % (ip, port))
+    if not ip.startswith(("192.168.", "10.")):
+        print("注意：上面地址若不是家里局域网的，请改用 ipconfig 里以太网/WLAN 的 IPv4 地址，端口不变。")
     print("Ctrl+C 停止")
     with http.server.ThreadingHTTPServer(("0.0.0.0", port), handler) as server:
         try:
