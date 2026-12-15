@@ -107,6 +107,12 @@ public class MainActivity extends Activity implements MusicService.Listener {
     private LinearLayout detailPage;
     private View minePage;
     private LinearLayout nowPlayingPage;
+    private LinearLayout fullLyricsPage;
+    private ListView fullLyricListView;
+    private LyricAdapter fullLyricAdapter;
+    private TextView fullLyricTitleView;
+    private PlayPauseView fullPlayView;
+    private boolean fullLyricsOpen = false;
     private TextView songCountView;
     private LinearLayout searchBar;
     private EditText searchView;
@@ -223,6 +229,10 @@ public class MainActivity extends Activity implements MusicService.Listener {
 
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (fullLyricsOpen) {
+                closeFullLyrics();
+                return true;
+            }
             if (nowPlayingOpen) {
                 closeNowPlaying();
                 return true;
@@ -411,6 +421,10 @@ public class MainActivity extends Activity implements MusicService.Listener {
         nowPlayingPage = buildNowPlayingPage();
         nowPlayingPage.setVisibility(View.GONE);
         root.addView(nowPlayingPage);
+
+        fullLyricsPage = buildFullLyricsPage();
+        fullLyricsPage.setVisibility(View.GONE);
+        root.addView(fullLyricsPage);
 
         setContentView(root);
         root.requestFocus();
@@ -643,16 +657,16 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { scanSongs(); }
                 });
-        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.17 · 连电脑或手机检查新版",
+        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.18 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
                     }
                 });
-        addMenuRow(page, "♥", "关于简听", "版本 v0.17 · 为老手机做的本地播放器",
+        addMenuRow(page, "♥", "关于简听", "版本 v0.18 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.17 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.18 · Android 2.3.5 本地音乐播放器");
                     }
                 });
         android.widget.ScrollView scroll =
@@ -768,6 +782,85 @@ public class MainActivity extends Activity implements MusicService.Listener {
         return bar;
     }
 
+    /** 全屏歌词页：大字号歌词占满屏幕，底部保留播放控制。 */
+    private LinearLayout buildFullLyricsPage() {
+        LinearLayout page = pageLayout();
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(6), dp(6), dp(8), dp(2));
+        Button back = makeIconButton("返回", 15);
+        back.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { closeFullLyrics(); }
+        });
+        top.addView(back);
+        fullLyricTitleView = makeText("", 16, COLOR_TEXT);
+        fullLyricTitleView.setGravity(Gravity.CENTER);
+        fullLyricTitleView.setSingleLine(true);
+        top.addView(fullLyricTitleView, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button spacerBtn = makeIconButton("返回", 15);
+        spacerBtn.setVisibility(View.INVISIBLE);
+        top.addView(spacerBtn);
+        page.addView(top);
+
+        fullLyricListView = makeList();
+        fullLyricListView.setDivider(null);
+        fullLyricAdapter = new LyricAdapter(true);
+        fullLyricListView.setAdapter(fullLyricAdapter);
+        page.addView(fullLyricListView, weightParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setGravity(Gravity.CENTER);
+        controls.setPadding(dp(10), dp(8), dp(10), dp(20));
+        SkipView prev = new SkipView(this, dp(48), false);
+        prev.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (service != null) service.previous();
+            }
+        });
+        controls.addView(prev);
+        fullPlayView = new PlayPauseView(this, dp(58), true);
+        fullPlayView.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { togglePlay(); }
+        });
+        LinearLayout.LayoutParams playParams =
+                new LinearLayout.LayoutParams(dp(58), dp(58));
+        playParams.setMargins(dp(18), 0, dp(18), 0);
+        controls.addView(fullPlayView, playParams);
+        SkipView next = new SkipView(this, dp(48), true);
+        next.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (service != null) service.next(false);
+            }
+        });
+        controls.addView(next);
+        page.addView(controls);
+        return page;
+    }
+
+    private void openFullLyrics() {
+        fullLyricsOpen = true;
+        Song cur = service != null ? service.getCurrentSong() : null;
+        fullLyricTitleView.setText(cur != null
+                ? cur.title + " · " + cur.displayArtist() : "歌词");
+        fullLyricsPage.setVisibility(View.VISIBLE);
+        fullLyricAdapter.notifyDataSetChanged();
+        if (currentLyricIndex >= 0) {
+            fullLyricListView.setSelection(
+                    Math.max(0, currentLyricIndex - 3));
+        }
+        syncUi();
+    }
+
+    private void closeFullLyrics() {
+        fullLyricsOpen = false;
+        fullLyricsPage.setVisibility(View.GONE);
+    }
+
     private LinearLayout buildNowPlayingPage() {
         LinearLayout page = pageLayout();
 
@@ -834,17 +927,17 @@ public class MainActivity extends Activity implements MusicService.Listener {
         lyricListView.setAdapter(lyricAdapter);
         lyricListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> parent, View view, int pos, long id) {
-                setShowingLyrics(false);
+                openFullLyrics();
             }
         });
         lyricsFrame.addView(lyricListView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        lyricEmptyView = makeText("暂无歌词\n（把同名 .lrc 放到歌曲同一文件夹）\n点这里返回封面",
+        lyricEmptyView = makeText("暂无歌词\n（把同名 .lrc 放到歌曲同一文件夹）\n点这里全屏查看",
                 15, COLOR_FAINT);
         lyricEmptyView.setGravity(Gravity.CENTER);
         lyricEmptyView.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { setShowingLyrics(false); }
+            public void onClick(View v) { openFullLyrics(); }
         });
         lyricsFrame.addView(lyricEmptyView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -892,6 +985,11 @@ public class MainActivity extends Activity implements MusicService.Listener {
             public void onClick(View v) { showQueueDialog(); }
         });
         actions.addView(queueButton);
+        Button fullButton = makeIconButton("全屏歌词", 14);
+        fullButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openFullLyrics(); }
+        });
+        actions.addView(fullButton);
         page.addView(actions);
 
         LinearLayout seekWrap = new LinearLayout(this);
@@ -1084,6 +1182,18 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 if (root != null) {
                     scanDir(root, 0, found, true);
                 }
+                // 去重：同一首歌在多个文件夹各有一份时只显示一份
+                java.util.Set<String> seen =
+                        new java.util.HashSet<String>();
+                java.util.Iterator<Song> it = found.iterator();
+                while (it.hasNext()) {
+                    Song s = it.next();
+                    String key = s.title + "|" + s.artist + "|"
+                            + s.fileSize;
+                    if (!seen.add(key)) {
+                        it.remove();
+                    }
+                }
                 Collections.sort(found, new Comparator<Song>() {
                     public int compare(Song a, Song b) {
                         return a.path.compareToIgnoreCase(b.path);
@@ -1183,6 +1293,21 @@ public class MainActivity extends Activity implements MusicService.Listener {
     }
 
     /** 后台提取时长和 ID3 歌名/歌手（修正文件名解析），结果缓存到 SharedPreferences。 */
+    /** 粗判 ID3 文本是否乱码（含替换符或大量生僻字）。 */
+    private boolean looksGarbled(String text) {
+        int rare = 0;
+        int cjk = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\uFFFD') return true;
+            if (c >= 0x4E00 && c <= 0x9FFF) {
+                cjk++;
+                if (c >= 0x8000) rare++;
+            }
+        }
+        return cjk >= 2 && rare * 2 >= cjk;
+    }
+
     private void extractMetadataAsync() {
         final List<Song> snapshot = new ArrayList<Song>(songs);
         Thread thread = new Thread(new Runnable() {
@@ -1207,10 +1332,16 @@ public class MainActivity extends Activity implements MusicService.Listener {
                                 MediaMetadataRetriever.METADATA_KEY_TITLE);
                         String artist = retriever.extractMetadata(
                                 MediaMetadataRetriever.METADATA_KEY_ARTIST);
-                        if (title != null && title.trim().length() > 0) {
+                        // 文件名已解析出歌名/歌手时不让 ID3 覆盖：
+                        // 老歌 ID3 多为 GBK 编码，系统读出来常是乱码
+                        if (s.artist.length() == 0 && title != null
+                                && title.trim().length() > 0
+                                && !looksGarbled(title)) {
                             s.title = title.trim();
                         }
-                        if (artist != null && artist.trim().length() > 0) {
+                        if (s.artist.length() == 0 && artist != null
+                                && artist.trim().length() > 0
+                                && !looksGarbled(artist)) {
                             s.artist = artist.trim();
                         }
                         extracted++;
@@ -1330,7 +1461,11 @@ public class MainActivity extends Activity implements MusicService.Listener {
 
     /** 播放当前展示列表的第 pos 首，队列即当前列表（歌单/全部/搜索结果）。 */
     private void playDisplayAt(int pos) {
-        if (service == null || pos < 0 || pos >= displaySongs.size()) {
+        if (pos < 0 || pos >= displaySongs.size()) {
+            return;
+        }
+        if (service == null) {
+            toast("播放服务还没就绪，稍等再点");
             return;
         }
         List<Song> queue;
@@ -1399,6 +1534,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 holder.duration = makeText("", 12, COLOR_FAINT);
                 row.addView(holder.duration);
                 Button dots = makeIconButton("···", 16);
+                dots.setFocusable(false);
                 dots.setTag(holder);
                 dots.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) {
@@ -1416,6 +1552,13 @@ public class MainActivity extends Activity implements MusicService.Listener {
             }
             Song song = displaySongs.get(position);
             holder.title.setTag(song);
+            final int pos = position;
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    hideKeyboard();
+                    playDisplayAt(pos);
+                }
+            });
             boolean isCurrent = service != null
                     && service.getCurrentSong() != null
                     && song.path.equals(service.getCurrentSong().path);
@@ -1883,14 +2026,27 @@ public class MainActivity extends Activity implements MusicService.Listener {
         if (index != currentLyricIndex || force) {
             currentLyricIndex = index;
             lyricAdapter.notifyDataSetChanged();
+            if (fullLyricAdapter != null) {
+                fullLyricAdapter.notifyDataSetChanged();
+            }
             if (index >= 0 && nowPlayingOpen && showingLyrics) {
                 lyricListView.smoothScrollToPosition(
                         Math.min(lyricLines.size() - 1, index + 2));
+            }
+            if (index >= 0 && fullLyricsOpen) {
+                fullLyricListView.smoothScrollToPosition(
+                        Math.min(lyricLines.size() - 1, index + 3));
             }
         }
     }
 
     private class LyricAdapter extends BaseAdapter {
+        private final boolean large;
+
+        LyricAdapter() { this(false); }
+
+        LyricAdapter(boolean large) { this.large = large; }
+
         public int getCount() {
             return lyricLines.size();
         }
@@ -1908,7 +2064,8 @@ public class MainActivity extends Activity implements MusicService.Listener {
             if (convertView == null) {
                 text = new TextView(MainActivity.this);
                 text.setGravity(Gravity.CENTER);
-                text.setPadding(dp(24), dp(9), dp(24), dp(9));
+                text.setPadding(dp(24), dp(large ? 13 : 9),
+                        dp(24), dp(large ? 13 : 9));
             } else {
                 text = (TextView) convertView;
             }
@@ -1916,11 +2073,13 @@ public class MainActivity extends Activity implements MusicService.Listener {
             text.setText(line.text.length() > 0 ? line.text : " ");
             if (line.timeMs >= 0 && position == currentLyricIndex) {
                 text.setTextColor(COLOR_ACCENT);
-                text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+                text.setTextSize(TypedValue.COMPLEX_UNIT_SP,
+                        large ? 24 : 19);
                 text.setTypeface(Typeface.DEFAULT_BOLD);
             } else {
                 text.setTextColor(0xFF8A8A8A);
-                text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                text.setTextSize(TypedValue.COMPLEX_UNIT_SP,
+                        large ? 20 : 16);
                 text.setTypeface(Typeface.DEFAULT);
             }
             return text;
@@ -1960,6 +2119,9 @@ public class MainActivity extends Activity implements MusicService.Listener {
         }
         npFromView.setText(openPlaylist != null ? openPlaylist.name : "全部歌曲");
         miniPlayView.setPlaying(playing);
+        if (fullPlayView != null) {
+            fullPlayView.setPlaying(playing);
+        }
         npPlayView.setPlaying(playing);
         updateModeButton();
         updateLikeButton();
@@ -1991,6 +2153,9 @@ public class MainActivity extends Activity implements MusicService.Listener {
         }
         boolean playing = service.isPlaying();
         miniPlayView.setPlaying(playing);
+        if (fullPlayView != null) {
+            fullPlayView.setPlaying(playing);
+        }
         npPlayView.setPlaying(playing);
         updateLyricHighlight(position, false);
     }
