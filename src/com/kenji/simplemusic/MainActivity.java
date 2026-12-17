@@ -85,6 +85,8 @@ public class MainActivity extends Activity implements MusicService.Listener {
     private List<Song> displaySongs = new ArrayList<Song>();
     private String query = "";
     private boolean scanning = false;
+    /** 上次扫描时间（毫秒），0 表示还没扫过。 */
+    private long lastScanAt = 0;
     private int currentTab = TAB_SONGS;
     private boolean nowPlayingOpen = false;
     private boolean showingLyrics = false;
@@ -125,6 +127,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
     private TextView detailCountView;
     private TextView mineRecentSub;
     private TextView mineFavSub;
+    private TextView mineScanSub;
     private Button[] tabButtons = new Button[3];
 
     // 迷你播放条
@@ -176,8 +179,9 @@ public class MainActivity extends Activity implements MusicService.Listener {
                     loadLyrics(cur);
                 }
                 syncUi();
+                loadScanTimeOnly();
             } else {
-                scanSongs();
+                loadCacheOrScan();
             }
         }
 
@@ -442,6 +446,11 @@ public class MainActivity extends Activity implements MusicService.Listener {
         songCountView.setPadding(dp(10), 0, 0, 0);
         bar.addView(songCountView, weightParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button scanButton = makeIconButton("扫描", 15);
+        scanButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showScanDialog(); }
+        });
+        bar.addView(scanButton);
         Button searchButton = makeIconButton("搜索", 15);
         searchButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { toggleSearch(!searchOpen); }
@@ -653,20 +662,21 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { openVirtualPlaylist("我喜欢", favorites); }
                 });
-        addMenuRow(page, "●", "重新扫描", "扫描内存卡里的歌曲",
+        mineScanSub = addMenuRow(page, "●", "扫描歌曲",
+                "全量扫描，或选择文件夹扫描",
                 new View.OnClickListener() {
-                    public void onClick(View v) { scanSongs(); }
+                    public void onClick(View v) { showScanDialog(); }
                 });
-        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.18 · 连电脑或手机检查新版",
+        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.19 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
                     }
                 });
-        addMenuRow(page, "♥", "关于简听", "版本 v0.18 · 为老手机做的本地播放器",
+        addMenuRow(page, "♥", "关于简听", "版本 v0.19 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.18 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.19 · Android 2.3.5 本地音乐播放器");
                     }
                 });
         android.widget.ScrollView scroll =
@@ -1161,59 +1171,29 @@ public class MainActivity extends Activity implements MusicService.Listener {
 
     // ---------- 扫描与元数据 ----------
 
-    private void scanSongs() {
-        if (scanning) {
-            return;
-        }
-        String state = Environment.getExternalStorageState();
-        if (!Environment.MEDIA_MOUNTED.equals(state)
-                && !Environment.MEDIA_MOUNTED_READ_ONLY.equals(state)) {
-            songCountView.setText("内存卡未挂载");
-            Toast.makeText(this, "没有检测到内存卡，请先插入内存卡",
-                    Toast.LENGTH_LONG).show();
-            return;
-        }
-        scanning = true;
-        songCountView.setText("正在扫描内存卡…");
+    /** 打开应用：有缓存直接用缓存（不再扫描），没缓存才首次全量扫描。 */
+    private void loadCacheOrScan() {
+        songCountView.setText("正在读取歌曲列表…");
         Thread thread = new Thread(new Runnable() {
             public void run() {
-                final List<Song> found = new ArrayList<Song>();
-                File root = Environment.getExternalStorageDirectory();
-                if (root != null) {
-                    scanDir(root, 0, found, true);
-                }
-                // 去重：同一首歌在多个文件夹各有一份时只显示一份
-                java.util.Set<String> seen =
-                        new java.util.HashSet<String>();
-                java.util.Iterator<Song> it = found.iterator();
-                while (it.hasNext()) {
-                    Song s = it.next();
-                    String key = s.title + "|" + s.artist + "|"
-                            + s.fileSize;
-                    if (!seen.add(key)) {
-                        it.remove();
-                    }
-                }
-                Collections.sort(found, new Comparator<Song>() {
-                    public int compare(Song a, Song b) {
-                        return a.path.compareToIgnoreCase(b.path);
-                    }
-                });
-                applyDurationCache(found);
+                final SongCache.Cached cached = SongCache.load(MainActivity.this);
                 handler.post(new Runnable() {
                     public void run() {
-                        scanning = false;
-                        songs = found;
+                        if (cached == null) {
+                            // 首次进入（或缓存损坏）：全量扫描后写缓存
+                            scanFull();
+                            return;
+                        }
+                        songs = cached.songs;
+                        lastScanAt = cached.scannedAt;
                         if (service != null && !service.isPlaying()) {
                             service.setPlaylist(songs);
                         }
                         rebuildDisplay();
                         refreshPlaylistList();
+                        updateScanSub();
                         if (songs.size() == 0) {
-                            songCountView.setText("内存卡里没找到歌曲");
-                            Toast.makeText(MainActivity.this,
-                                    "没找到歌曲：请把 MP3 放到内存卡里，再点重新扫描",
-                                    Toast.LENGTH_LONG).show();
+                            songCountView.setText("还没有歌曲，点「扫描」添加");
                         } else {
                             songCountView.setText("共 " + songs.size() + " 首");
                         }
@@ -1226,6 +1206,318 @@ public class MainActivity extends Activity implements MusicService.Listener {
         });
         thread.setPriority(Thread.MIN_PRIORITY);
         thread.start();
+    }
+
+    /** 服务里已有播放列表时，只补读上次扫描时间给「我的」页副标题。 */
+    private void loadScanTimeOnly() {
+        Thread thread = new Thread(new Runnable() {
+            public void run() {
+                final SongCache.Cached cached =
+                        SongCache.load(MainActivity.this);
+                if (cached == null) {
+                    return;
+                }
+                handler.post(new Runnable() {
+                    public void run() {
+                        lastScanAt = cached.scannedAt;
+                        updateScanSub();
+                    }
+                });
+            }
+        });
+        thread.setPriority(Thread.MIN_PRIORITY);
+        thread.start();
+    }
+
+    /** 扫描入口（歌曲页和「我的」页共用）：全量扫描 / 选择文件夹扫描。 */
+    private void showScanDialog() {
+        if (scanning) {
+            toast("正在扫描，稍等一下");
+            return;
+        }
+        String[] items = {"全量扫描", "选择文件夹扫描"};
+        new AlertDialog.Builder(this)
+                .setTitle("扫描歌曲")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            scanFull();
+                        } else {
+                            showFolderPicker();
+                        }
+                    }
+                })
+                .show();
+    }
+
+    /** 选择要扫描的文件夹：从内存卡根目录逐级进入，扫当前文件夹（含子文件夹）。 */
+    private void showFolderPicker() {
+        final File root = Environment.getExternalStorageDirectory();
+        if (root == null || !isStorageMounted()) {
+            toast("没有检测到内存卡，请先插入内存卡");
+            return;
+        }
+        final File[] current = new File[]{root};
+        final List<File> subDirs = new ArrayList<File>();
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(16), dp(10), dp(16), 0);
+        final TextView pathView = makeText("", 13, COLOR_ACCENT);
+        layout.addView(pathView);
+        final ListView listView = makeList();
+        layout.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(240)));
+
+        final BaseAdapter adapter = new BaseAdapter() {
+            public int getCount() {
+                // 第一行是「上一级」（根目录时不显示）
+                return subDirs.size()
+                        + (current[0].equals(root) ? 0 : 1);
+            }
+            public Object getItem(int position) { return position; }
+            public long getItemId(int position) { return position; }
+            public View getView(int position, View convertView,
+                                ViewGroup parent) {
+                TextView row = convertView instanceof TextView
+                        ? (TextView) convertView
+                        : makeText("", 16, COLOR_TEXT);
+                row.setPadding(dp(6), dp(12), dp(6), dp(12));
+                if (!current[0].equals(root) && position == 0) {
+                    row.setText("上一级");
+                    row.setTextColor(COLOR_SUB);
+                } else {
+                    int idx = current[0].equals(root)
+                            ? position : position - 1;
+                    row.setText(subDirs.get(idx).getName() + "  ›");
+                    row.setTextColor(COLOR_TEXT);
+                }
+                return row;
+            }
+        };
+        listView.setAdapter(adapter);
+
+        final Runnable refresh = new Runnable() {
+            public void run() {
+                subDirs.clear();
+                File[] files = null;
+                try {
+                    files = current[0].listFiles();
+                } catch (Exception e) {
+                    files = null;
+                }
+                if (files != null) {
+                    for (int i = 0; i < files.length; i++) {
+                        File f = files[i];
+                        String name = f.getName();
+                        if (!f.isDirectory() || name.startsWith(".")) {
+                            continue;
+                        }
+                        if (current[0].equals(root)
+                                && "Android".equals(name)) {
+                            continue;
+                        }
+                        subDirs.add(f);
+                    }
+                }
+                Collections.sort(subDirs, new Comparator<File>() {
+                    public int compare(File a, File b) {
+                        return a.getName().compareToIgnoreCase(b.getName());
+                    }
+                });
+                String path = current[0].getAbsolutePath();
+                String rootPath = root.getAbsolutePath();
+                pathView.setText("内存卡"
+                        + (path.length() > rootPath.length()
+                                ? path.substring(rootPath.length()) : ""));
+                adapter.notifyDataSetChanged();
+            }
+        };
+        listView.setOnItemClickListener(
+                new AdapterView.OnItemClickListener() {
+                    public void onItemClick(AdapterView<?> parent, View view,
+                                            int position, long id) {
+                        if (!current[0].equals(root) && position == 0) {
+                            File parentDir = current[0].getParentFile();
+                            if (parentDir != null) {
+                                current[0] = parentDir;
+                            }
+                        } else {
+                            int idx = current[0].equals(root)
+                                    ? position : position - 1;
+                            if (idx < 0 || idx >= subDirs.size()) {
+                                return;
+                            }
+                            current[0] = subDirs.get(idx);
+                        }
+                        refresh.run();
+                    }
+                });
+        refresh.run();
+
+        new AlertDialog.Builder(this)
+                .setTitle("选择文件夹")
+                .setView(layout)
+                .setPositiveButton("扫描此文件夹",
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog,
+                                                int which) {
+                                scanFolder(current[0]);
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private boolean isStorageMounted() {
+        String state = Environment.getExternalStorageState();
+        return Environment.MEDIA_MOUNTED.equals(state)
+                || Environment.MEDIA_MOUNTED_READ_ONLY.equals(state);
+    }
+
+    /** 全量扫描整张内存卡，刷新全部歌曲并更新缓存。 */
+    private void scanFull() {
+        File root = Environment.getExternalStorageDirectory();
+        scanAsync(root, false);
+    }
+
+    /** 只扫描所选文件夹，合并更新：刷新该文件夹的歌，其他歌保留。 */
+    private void scanFolder(File dir) {
+        scanAsync(dir, true);
+    }
+
+    private void scanAsync(final File scanRoot, final boolean merge) {
+        if (scanning) {
+            return;
+        }
+        if (scanRoot == null || !isStorageMounted()) {
+            songCountView.setText("内存卡未挂载");
+            Toast.makeText(this, "没有检测到内存卡，请先插入内存卡",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        scanning = true;
+        final String folderName = scanRoot.getName();
+        songCountView.setText(merge
+                ? "正在扫描「" + folderName + "」…"
+                : "正在扫描内存卡…");
+        final List<Song> previous = songs;
+        Thread thread = new Thread(new Runnable() {
+            public void run() {
+                final List<Song> found = new ArrayList<Song>();
+                File cardRoot = Environment.getExternalStorageDirectory();
+                boolean isCardRoot = cardRoot != null
+                        && scanRoot.getAbsolutePath().equals(
+                                cardRoot.getAbsolutePath());
+                scanDir(scanRoot, 0, found, isCardRoot);
+                // 已有歌曲的时长/歌名/歌手按路径带过来，不用重新提取
+                Map<String, Song> oldByPath = new HashMap<String, Song>();
+                for (int i = 0; i < previous.size(); i++) {
+                    oldByPath.put(previous.get(i).path, previous.get(i));
+                }
+                for (int i = 0; i < found.size(); i++) {
+                    Song s = found.get(i);
+                    Song old = oldByPath.get(s.path);
+                    if (old != null && old.fileSize == s.fileSize) {
+                        s.metaTried = old.metaTried;
+                        if (s.durationMs == 0) {
+                            s.durationMs = old.durationMs;
+                        }
+                        if (s.artist.length() == 0
+                                && old.artist.length() > 0) {
+                            s.title = old.title;
+                            s.artist = old.artist;
+                        }
+                    }
+                }
+                final List<Song> result = new ArrayList<Song>();
+                if (merge) {
+                    // 合并更新：先保留所选文件夹之外的歌，再加入这次扫到的
+                    String prefix = scanRoot.getAbsolutePath() + "/";
+                    for (int i = 0; i < previous.size(); i++) {
+                        Song s = previous.get(i);
+                        if (!s.path.startsWith(prefix)) {
+                            result.add(s);
+                        }
+                    }
+                }
+                result.addAll(found);
+                dedupeSongs(result);
+                Collections.sort(result, new Comparator<Song>() {
+                    public int compare(Song a, Song b) {
+                        return a.path.compareToIgnoreCase(b.path);
+                    }
+                });
+                applyDurationCache(result);
+                final long now = System.currentTimeMillis();
+                SongCache.save(MainActivity.this, result, now);
+                final int foundCount = found.size();
+                handler.post(new Runnable() {
+                    public void run() {
+                        scanning = false;
+                        songs = result;
+                        lastScanAt = now;
+                        if (service != null && !service.isPlaying()) {
+                            service.setPlaylist(songs);
+                        }
+                        rebuildDisplay();
+                        refreshPlaylistList();
+                        updateScanSub();
+                        if (songs.size() == 0) {
+                            songCountView.setText("没找到歌曲");
+                            Toast.makeText(MainActivity.this,
+                                    merge
+                                            ? "「" + folderName
+                                                    + "」里没找到歌曲"
+                                            : "没找到歌曲：请把 MP3 放到内存卡里，再点扫描",
+                                    Toast.LENGTH_LONG).show();
+                        } else {
+                            songCountView.setText(query.length() > 0
+                                    ? "找到 " + displaySongs.size() + " 首"
+                                    : "共 " + songs.size() + " 首");
+                            toast(merge
+                                    ? "已更新「" + folderName + "」："
+                                            + foundCount + " 首，共 "
+                                            + songs.size() + " 首"
+                                    : "扫描完成，共 " + songs.size() + " 首");
+                        }
+                        restoreLastSong();
+                        syncUi();
+                        extractMetadataAsync();
+                    }
+                });
+            }
+        });
+        thread.setPriority(Thread.MIN_PRIORITY);
+        thread.start();
+    }
+
+    /** 去重：同一首歌在多个文件夹各有一份时只显示一份（保留先出现的那份）。 */
+    private void dedupeSongs(List<Song> list) {
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        java.util.Iterator<Song> it = list.iterator();
+        while (it.hasNext()) {
+            Song s = it.next();
+            String key = s.title + "|" + s.artist + "|" + s.fileSize;
+            if (!seen.add(key)) {
+                it.remove();
+            }
+        }
+    }
+
+    /** 「我的」页扫描入口的副标题：共多少首 · 上次扫描日期。 */
+    private void updateScanSub() {
+        if (mineScanSub == null) {
+            return;
+        }
+        if (lastScanAt > 0) {
+            java.text.SimpleDateFormat fmt =
+                    new java.text.SimpleDateFormat("M月d日 HH:mm");
+            mineScanSub.setText("共 " + songs.size() + " 首 · 上次扫描 "
+                    + fmt.format(new java.util.Date(lastScanAt)));
+        } else {
+            mineScanSub.setText("全量扫描，或选择文件夹扫描");
+        }
     }
 
     private void scanDir(File dir, int depth, List<Song> found, boolean isRoot) {
@@ -1285,7 +1577,10 @@ public class MainActivity extends Activity implements MusicService.Listener {
             JSONObject obj = new JSONObject(json);
             for (int i = 0; i < list.size(); i++) {
                 Song s = list.get(i);
-                s.durationMs = obj.optInt(s.path, 0);
+                int cached = obj.optInt(s.path, 0);
+                if (s.durationMs == 0 && cached > 0) {
+                    s.durationMs = cached;
+                }
             }
         } catch (Exception e) {
             // 缓存损坏忽略
@@ -1316,10 +1611,15 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 int extracted = 0;
                 for (int i = 0; i < snapshot.size() && extracted < 300; i++) {
                     Song s = snapshot.get(i);
-                    if (s.durationMs > 0 && s.artist.length() > 0) {
-                        durations.put(s.path, Integer.valueOf(s.durationMs));
+                    if (s.metaTried
+                            || (s.durationMs > 0 && s.artist.length() > 0)) {
+                        if (s.durationMs > 0) {
+                            durations.put(s.path,
+                                    Integer.valueOf(s.durationMs));
+                        }
                         continue;
                     }
+                    s.metaTried = true;
                     MediaMetadataRetriever retriever = new MediaMetadataRetriever();
                     try {
                         retriever.setDataSource(s.path);
@@ -1363,6 +1663,20 @@ public class MainActivity extends Activity implements MusicService.Listener {
                             .putString("durations", obj.toString()).commit();
                 } catch (Exception e) {
                     // 缓存保存失败忽略
+                }
+                // 提取到的歌名/歌手/时长写回歌曲缓存，下次打开直接用；
+                // 提取期间若已重新扫描（列表换了）则不覆盖新缓存
+                if (songs.size() == snapshot.size()) {
+                    boolean same = true;
+                    for (int i = 0; i < snapshot.size(); i++) {
+                        if (!songs.get(i).path.equals(snapshot.get(i).path)) {
+                            same = false;
+                            break;
+                        }
+                    }
+                    if (same) {
+                        SongCache.save(MainActivity.this, snapshot, lastScanAt);
+                    }
                 }
                 handler.post(new Runnable() {
                     public void run() {

@@ -6,12 +6,15 @@
 纯 Java、零第三方依赖、不用 AndroidX，UI 纯代码构建，APK 约 110 KB。
 
 包名：`com.kenji.simplemusic`，minSdkVersion=10，targetSdkVersion=10。
-当前版本：v0.17（versionCode 17）。
+当前版本：v0.19（versionCode 19）。
 
 ## 功能
 
-- 扫描内存卡（外置存储）递归查找 `.mp3` / `.m4a` / `.ogg` / `.wav`，
-  跳过隐藏目录和根目录 `Android` 文件夹，后台扫描并显示进度。
+- 歌曲扫描与缓存：首次打开全量扫描内存卡（外置存储）递归查找
+  `.mp3` / `.m4a` / `.ogg` / `.wav` 并缓存列表，之后打开直接读缓存不再扫描；
+  新增/删除歌曲后，点歌曲页或「我的」页的「扫描」手动更新，可全量扫描，
+  也可选择某个文件夹扫描（合并更新，只刷新该文件夹、其他歌曲保留）。
+  扫描跳过隐藏目录和根目录 `Android` 文件夹，后台扫描并显示进度。
   后台提取 ID3 歌名/歌手/时长并缓存，文件名也支持「歌手 - 歌名」格式。
 - 底部页签「歌曲 / 歌单 / 我的」+ 常驻迷你播放条；点歌曲进入正在播放页，
   点封面在封面与歌词之间切换，可查看播放队列、收藏（我喜欢）、添加到歌单。
@@ -31,7 +34,7 @@
 
 ## 安装方法
 
-1. 把 APK（如 `SimpleMusic-v0.17.apk`）拷到手机内存卡里。
+1. 把 APK（如 `SimpleMusic-v0.19.apk`）拷到手机内存卡里。
 2. 手机上打开「设置 → 应用程序」，勾选「未知来源」。
 3. 用文件管理器点这个 APK 安装。
 
@@ -78,6 +81,7 @@ javac（-source 7 -target 7）→ d8 --min-api 10 → aapt2 compile/link →
 - `src/com/kenji/simplemusic/MusicService.java` — 后台播放服务
 - `src/com/kenji/simplemusic/LrcParser.java` — LRC 歌词解析
 - `src/com/kenji/simplemusic/PlaylistStore.java` — 自定义歌单存储
+- `src/com/kenji/simplemusic/SongCache.java` — 歌曲列表缓存（首次扫描后保存，打开直接读）
 - `src/com/kenji/simplemusic/LanUpdater.java` — 局域网更新
 - `src/com/kenji/simplemusic/Song.java` — 歌曲模型
 - `tools/serve_update.py` — 电脑端更新服务器脚本
@@ -88,7 +92,7 @@ javac（-source 7 -target 7）→ d8 --min-api 10 → aapt2 compile/link →
 不用再拷内存卡。电脑和手机连同一 WiFi，电脑上运行（需 Python 3）：
 
 ```bash
-python3 tools/serve_update.py SimpleMusic-v0.17.apk 17 0.17 "更新说明"
+python3 tools/serve_update.py SimpleMusic-v0.19.apk 19 0.19 "更新说明"
 ```
 
 手机打开简听，进「我的 → 局域网更新」，填脚本打印出的电脑地址

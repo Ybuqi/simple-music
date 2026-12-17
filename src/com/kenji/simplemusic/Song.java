@@ -10,6 +10,8 @@ public class Song {
     /** 时长毫秒，0 表示未知（后台提取 ID3/媒体信息后填充）。 */
     public int durationMs = 0;
     public final long fileSize;
+    /** 是否已尝试提取 ID3/时长（避免每次打开都重复提取提不到的歌）。 */
+    public boolean metaTried = false;
 
     public Song(File file) {
         this.path = file.getAbsolutePath();
@@ -39,6 +41,16 @@ public class Song {
         }
         this.title = t.length() > 0 ? t : name;
         this.artist = a;
+    }
+
+    /** 从歌曲缓存恢复（不读文件，打开应用时秒出列表）。 */
+    public Song(String path, String title, String artist,
+                int durationMs, long fileSize) {
+        this.path = path;
+        this.title = title;
+        this.artist = artist;
+        this.durationMs = durationMs;
+        this.fileSize = fileSize;
     }
 
     public String displayArtist() {

@@ -7,15 +7,19 @@ A minimalist local music player built for old Android 2.3.5 (API 10) phones
 UI built entirely in code, APK about 110 KB.
 
 Package: `com.kenji.simplemusic`, minSdkVersion=10, targetSdkVersion=10.
-Current version: v0.17 (versionCode 17).
+Current version: v0.19 (versionCode 19).
 
 ## Features
 
-- Recursively scans the SD card (external storage) for `.mp3` / `.m4a` /
-  `.ogg` / `.wav`, skipping hidden folders and the root `Android` folder,
-  with background scanning and progress. ID3 title/artist/duration are
-  extracted in the background and cached; "Artist - Title" filenames are
-  also supported.
+- Song scanning and caching: the first launch scans the whole SD card
+  (external storage) recursively for `.mp3` / `.m4a` / `.ogg` / `.wav` and
+  caches the list; later launches load the cache without rescanning. After
+  adding or removing songs, tap Scan on the Songs or Mine page to refresh
+  manually — either a full scan or a chosen-folder scan (merge update: only
+  that folder is refreshed, other songs are kept). Hidden folders and the
+  root `Android` folder are skipped, with background scanning and progress.
+  ID3 title/artist/duration are extracted in the background and cached;
+  "Artist - Title" filenames are also supported.
 - Bottom tabs (Songs / Playlists / Mine) plus a persistent mini player.
   Tap a song for the now-playing page; tap the cover to switch between
   cover and lyrics; view the play queue, favorite songs, add to playlists.
@@ -41,7 +45,7 @@ Current version: v0.17 (versionCode 17).
 
 ## Installation
 
-1. Copy the APK (e.g. `SimpleMusic-v0.17.apk`) to the phone's SD card.
+1. Copy the APK (e.g. `SimpleMusic-v0.19.apk`) to the phone's SD card.
 2. On the phone, enable "Settings → Applications → Unknown sources".
 3. Tap the APK in a file manager to install.
 
@@ -95,6 +99,7 @@ uninstall the old version first.
 - `src/com/kenji/simplemusic/MusicService.java` — background playback service
 - `src/com/kenji/simplemusic/LrcParser.java` — LRC lyrics parser
 - `src/com/kenji/simplemusic/PlaylistStore.java` — custom playlist storage
+- `src/com/kenji/simplemusic/SongCache.java` — song list cache (saved after first scan, loaded on launch)
 - `src/com/kenji/simplemusic/LanUpdater.java` — LAN update
 - `src/com/kenji/simplemusic/Song.java` — song model
 - `tools/serve_update.py` — update server script for the computer
@@ -106,7 +111,7 @@ No more copying to the SD card. Connect the computer and phone to the
 same WiFi and run on the computer (Python 3 required):
 
 ```bash
-python3 tools/serve_update.py SimpleMusic-v0.17.apk 17 0.17 "release notes"
+python3 tools/serve_update.py SimpleMusic-v0.19.apk 19 0.19 "release notes"
 ```
 
 Open SimpleMusic on the phone, go to "Mine → LAN Update", enter the
