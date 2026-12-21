@@ -48,8 +48,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 「简听」主界面（P0 骨架改造，按原型）：
@@ -91,6 +93,14 @@ public class MainActivity extends Activity implements MusicService.Listener {
     private boolean nowPlayingOpen = false;
     private boolean showingLyrics = false;
     private boolean searchOpen = false;
+    /** 多选模式（歌曲页 / 歌单详情共用，勾选按歌曲路径记）。 */
+    private boolean multiSelect = false;
+    /** 「添加歌曲」选歌页是否打开（目标为当前打开的自定义歌单）。 */
+    private boolean pickerOpen = false;
+    private final Set<String> selectedPaths = new HashSet<String>();
+    /** 选歌页按搜索词过滤后的歌曲。 */
+    private List<Song> pickerSongs = new ArrayList<Song>();
+    private String pickerQuery = "";
 
     private List<PlaylistStore.Playlist> playlists =
             new ArrayList<PlaylistStore.Playlist>();
@@ -129,6 +139,24 @@ public class MainActivity extends Activity implements MusicService.Listener {
     private TextView mineFavSub;
     private TextView mineScanSub;
     private Button[] tabButtons = new Button[3];
+    private View miniBarView;
+    private View tabBarView;
+
+    // 多选 / 选歌页控件
+    private LinearLayout songsNormalBar;
+    private LinearLayout detailNormalBar;
+    private MultiBar songsMultiBar;
+    private MultiBar detailMultiBar;
+    private Button addSongsButton;
+    private LinearLayout multiActionBar;
+    private Button multiAddButton;
+    private LinearLayout pickerPage;
+    private TextView pickerTitleView;
+    private Button pickerAllButton;
+    private EditText pickerSearchView;
+    private ListView pickerListView;
+    private Button pickerAddButton;
+    private SongAdapter pickerAdapter;
 
     // 迷你播放条
     private TextView miniCoverView;
@@ -239,6 +267,14 @@ public class MainActivity extends Activity implements MusicService.Listener {
             }
             if (nowPlayingOpen) {
                 closeNowPlaying();
+                return true;
+            }
+            if (pickerOpen) {
+                closePicker();
+                return true;
+            }
+            if (multiSelect) {
+                exitMultiSelect();
                 return true;
             }
             if (searchOpen) {
@@ -360,9 +396,16 @@ public class MainActivity extends Activity implements MusicService.Listener {
 
     private void hideKeyboard() {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null && searchView != null) {
+        if (imm == null) {
+            return;
+        }
+        if (searchView != null) {
             imm.hideSoftInputFromWindow(searchView.getWindowToken(), 0);
             searchView.clearFocus();
+        }
+        if (pickerSearchView != null) {
+            imm.hideSoftInputFromWindow(pickerSearchView.getWindowToken(), 0);
+            pickerSearchView.clearFocus();
         }
     }
 
@@ -418,9 +461,18 @@ public class MainActivity extends Activity implements MusicService.Listener {
         content.addView(minePage);
         main.addView(content, weightParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        main.addView(buildMiniBar());
-        main.addView(buildTabBar());
+        multiActionBar = buildMultiActionBar();
+        multiActionBar.setVisibility(View.GONE);
+        main.addView(multiActionBar);
+        miniBarView = buildMiniBar();
+        main.addView(miniBarView);
+        tabBarView = buildTabBar();
+        main.addView(tabBarView);
         root.addView(main);
+
+        pickerPage = buildPickerPage();
+        pickerPage.setVisibility(View.GONE);
+        root.addView(pickerPage);
 
         nowPlayingPage = buildNowPlayingPage();
         nowPlayingPage.setVisibility(View.GONE);
@@ -438,25 +490,35 @@ public class MainActivity extends Activity implements MusicService.Listener {
 
     private LinearLayout buildSongsPage() {
         LinearLayout page = pageLayout();
-        LinearLayout bar = appBar();
+        songsNormalBar = appBar();
         TextView logo = makeText("简听", 21, COLOR_ACCENT);
         logo.setTypeface(Typeface.DEFAULT_BOLD);
-        bar.addView(logo);
+        songsNormalBar.addView(logo);
         songCountView = makeText("正在准备…", 12, COLOR_FAINT);
+        songCountView.setSingleLine(true);
         songCountView.setPadding(dp(10), 0, 0, 0);
-        bar.addView(songCountView, weightParams(0,
+        songsNormalBar.addView(songCountView, weightParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button multiButton = makeIconButton("多选", 15);
+        multiButton.setTextColor(COLOR_ACCENT);
+        multiButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { enterMultiSelect(null); }
+        });
+        songsNormalBar.addView(multiButton);
         Button scanButton = makeIconButton("扫描", 15);
         scanButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showScanDialog(); }
         });
-        bar.addView(scanButton);
+        songsNormalBar.addView(scanButton);
         Button searchButton = makeIconButton("搜索", 15);
         searchButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { toggleSearch(!searchOpen); }
         });
-        bar.addView(searchButton);
-        page.addView(bar);
+        songsNormalBar.addView(searchButton);
+        page.addView(songsNormalBar);
+        songsMultiBar = buildMultiBar();
+        songsMultiBar.layout.setVisibility(View.GONE);
+        page.addView(songsMultiBar.layout);
 
         searchBar = new LinearLayout(this);
         searchBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -482,7 +544,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
         page.addView(searchBar);
 
         songListView = makeList();
-        songAdapter = new SongAdapter();
+        songAdapter = new SongAdapter(false);
         songListView.setAdapter(songAdapter);
         attachSongListListeners(songListView);
         page.addView(songListView, weightParams(
@@ -556,7 +618,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
         frame.addView(playlistListView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        playlistEmptyView = makeText("还没有歌单\n点上面「新建歌单」，或长按歌曲添加到歌单",
+        playlistEmptyView = makeText("还没有歌单\n点上面「新建歌单」，或在歌曲页点「多选」批量加入",
                 15, COLOR_FAINT);
         playlistEmptyView.setGravity(Gravity.CENTER);
         frame.addView(playlistEmptyView, new FrameLayout.LayoutParams(
@@ -569,16 +631,22 @@ public class MainActivity extends Activity implements MusicService.Listener {
 
     private LinearLayout buildDetailPage() {
         LinearLayout page = pageLayout();
-        LinearLayout bar = appBar();
-        bar.setPadding(dp(6), dp(6), dp(8), dp(6));
+        detailNormalBar = appBar();
+        detailNormalBar.setPadding(dp(6), dp(6), dp(8), dp(6));
         Button back = makeIconButton("返回", 15);
         back.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { closePlaylist(); }
         });
-        bar.addView(back);
+        detailNormalBar.addView(back);
         TextView title = makeText("歌单", 16, COLOR_TEXT);
-        bar.addView(title, weightParams(0,
+        detailNormalBar.addView(title, weightParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button multiButton = makeIconButton("多选", 15);
+        multiButton.setTextColor(COLOR_ACCENT);
+        multiButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { enterMultiSelect(null); }
+        });
+        detailNormalBar.addView(multiButton);
         Button more = makeIconButton("···", 18);
         more.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -589,8 +657,11 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 }
             }
         });
-        bar.addView(more);
-        page.addView(bar);
+        detailNormalBar.addView(more);
+        page.addView(detailNormalBar);
+        detailMultiBar = buildMultiBar();
+        detailMultiBar.layout.setVisibility(View.GONE);
+        page.addView(detailMultiBar.layout);
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
@@ -616,6 +687,9 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         page.addView(head);
 
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(dp(14), dp(4), dp(14), dp(10));
         Button playAll = new Button(this);
         playAll.setText("播放全部");
         playAll.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
@@ -626,15 +700,186 @@ public class MainActivity extends Activity implements MusicService.Listener {
         playAll.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { playDisplayAt(0); }
         });
-        LinearLayout.LayoutParams playAllParams = matchWrap();
-        playAllParams.setMargins(dp(14), dp(4), dp(14), dp(10));
-        page.addView(playAll, playAllParams);
+        actions.addView(playAll, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        addSongsButton = new Button(this);
+        addSongsButton.setText("＋ 添加歌曲");
+        addSongsButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        addSongsButton.setTypeface(Typeface.DEFAULT_BOLD);
+        addSongsButton.setTextColor(COLOR_ACCENT);
+        GradientDrawable addBorder = new GradientDrawable();
+        addBorder.setColor(COLOR_SURFACE);
+        addBorder.setCornerRadius(dp(22));
+        addBorder.setStroke(dp(1), 0xFF555555);
+        addSongsButton.setBackgroundDrawable(addBorder);
+        addSongsButton.setPadding(dp(8), dp(11), dp(8), dp(11));
+        addSongsButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openPicker(); }
+        });
+        LinearLayout.LayoutParams addParams = weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        addParams.setMargins(dp(10), 0, 0, 0);
+        actions.addView(addSongsButton, addParams);
+        page.addView(actions, matchWrap());
 
         detailListView = makeList();
         detailListView.setAdapter(songAdapter);
         attachSongListListeners(detailListView);
         page.addView(detailListView, weightParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return page;
+    }
+
+    /** 多选模式顶栏：取消 / 已选 N 首 / 全选。 */
+    private class MultiBar {
+        LinearLayout layout;
+        TextView count;
+        Button all;
+    }
+
+    private MultiBar buildMultiBar() {
+        MultiBar bar = new MultiBar();
+        bar.layout = appBar();
+        bar.layout.setPadding(dp(6), dp(6), dp(8), dp(6));
+        Button cancel = makeIconButton("取消", 15);
+        cancel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { exitMultiSelect(); }
+        });
+        bar.layout.addView(cancel);
+        bar.count = makeText("已选 0 首", 16, COLOR_TEXT);
+        bar.count.setTypeface(Typeface.DEFAULT_BOLD);
+        bar.count.setGravity(Gravity.CENTER);
+        bar.layout.addView(bar.count, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        bar.all = makeIconButton("全选", 15);
+        bar.all.setTextColor(COLOR_ACCENT);
+        bar.all.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { toggleSelectAll(false); }
+        });
+        bar.layout.addView(bar.all);
+        return bar;
+    }
+
+    private Button makePrimaryButton(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setPadding(dp(8), dp(12), dp(8), dp(12));
+        stylePrimaryButton(b, true);
+        return b;
+    }
+
+    private void stylePrimaryButton(Button b, boolean enabled) {
+        b.setEnabled(enabled);
+        if (enabled) {
+            b.setTextColor(COLOR_BG);
+            b.setBackgroundDrawable(
+                    buttonBackground(COLOR_ACCENT, 0xFFFF8F00, 22));
+        } else {
+            b.setTextColor(0xFF777777);
+            b.setBackgroundDrawable(rounded(0xFF333333, 22));
+        }
+    }
+
+    /** 多选模式底部操作条（替代迷你播放条和页签）。 */
+    private LinearLayout buildMultiActionBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setBackgroundColor(0xFF181818);
+        bar.setPadding(dp(14), dp(10), dp(14), dp(14));
+        multiAddButton = makePrimaryButton("加入歌单");
+        multiAddButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showBatchAddToPlaylistDialog(); }
+        });
+        bar.addView(multiAddButton, matchWrap());
+        return bar;
+    }
+
+    /** 「添加歌曲」选歌页：从全部歌曲里批量勾选，加入当前歌单。 */
+    private LinearLayout buildPickerPage() {
+        LinearLayout page = pageLayout();
+        LinearLayout bar = appBar();
+        bar.setPadding(dp(6), dp(6), dp(8), dp(6));
+        Button cancel = makeIconButton("取消", 15);
+        cancel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { closePicker(); }
+        });
+        bar.addView(cancel);
+        pickerTitleView = makeText("添加歌曲", 16, COLOR_TEXT);
+        pickerTitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        pickerTitleView.setGravity(Gravity.CENTER);
+        pickerTitleView.setSingleLine(true);
+        bar.addView(pickerTitleView, weightParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        pickerAllButton = makeIconButton("全选", 15);
+        pickerAllButton.setTextColor(COLOR_ACCENT);
+        pickerAllButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { toggleSelectAll(true); }
+        });
+        bar.addView(pickerAllButton);
+        page.addView(bar);
+
+        LinearLayout searchWrap = new LinearLayout(this);
+        searchWrap.setOrientation(LinearLayout.HORIZONTAL);
+        searchWrap.setPadding(dp(12), 0, dp(12), dp(10));
+        pickerSearchView = new EditText(this);
+        pickerSearchView.setHint("搜索歌名或歌手");
+        pickerSearchView.setSingleLine(true);
+        pickerSearchView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        pickerSearchView.setTextColor(COLOR_TEXT);
+        pickerSearchView.setHintTextColor(COLOR_FAINT);
+        pickerSearchView.setBackgroundDrawable(rounded(0xFF222222, 10));
+        pickerSearchView.setPadding(dp(14), dp(11), dp(14), dp(11));
+        pickerSearchView.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(Editable s) {
+                pickerQuery = s.toString().trim().toLowerCase();
+                rebuildPickerSongs();
+                updatePickerUi();
+            }
+        });
+        searchWrap.addView(pickerSearchView, matchWrap());
+        page.addView(searchWrap);
+
+        pickerListView = makeList();
+        pickerAdapter = new SongAdapter(true);
+        pickerListView.setAdapter(pickerAdapter);
+        pickerListView.setOnItemClickListener(
+                new AdapterView.OnItemClickListener() {
+                    public void onItemClick(AdapterView<?> parent, View view,
+                                            int pos, long id) {
+                        if (pos >= 0 && pos < pickerSongs.size()) {
+                            toggleSelect(pickerSongs.get(pos), true);
+                        }
+                    }
+                });
+        pickerListView.setOnItemLongClickListener(
+                new AdapterView.OnItemLongClickListener() {
+                    public boolean onItemLongClick(AdapterView<?> parent,
+                                                   View view, int pos,
+                                                   long id) {
+                        if (pos < 0 || pos >= pickerSongs.size()) {
+                            return false;
+                        }
+                        toggleSelect(pickerSongs.get(pos), true);
+                        return true;
+                    }
+                });
+        page.addView(pickerListView, weightParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.setBackgroundColor(0xFF181818);
+        bottom.setPadding(dp(14), dp(10), dp(14), dp(14));
+        pickerAddButton = makePrimaryButton("加入歌单");
+        pickerAddButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { confirmPickerAdd(); }
+        });
+        bottom.addView(pickerAddButton, matchWrap());
+        page.addView(bottom);
         return page;
     }
 
@@ -667,16 +912,16 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 new View.OnClickListener() {
                     public void onClick(View v) { showScanDialog(); }
                 });
-        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.19 · 连电脑或手机检查新版",
+        addMenuRow(page, "▲", "局域网更新", "当前版本 v0.20 · 连电脑或手机检查新版",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new LanUpdater(MainActivity.this).showDialog();
                     }
                 });
-        addMenuRow(page, "♥", "关于简听", "版本 v0.19 · 为老手机做的本地播放器",
+        addMenuRow(page, "♥", "关于简听", "版本 v0.20 · 为老手机做的本地播放器",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        toast("简听 v0.19 · Android 2.3.5 本地音乐播放器");
+                        toast("简听 v0.20 · Android 2.3.5 本地音乐播放器");
                     }
                 });
         android.widget.ScrollView scroll =
@@ -1095,6 +1340,9 @@ public class MainActivity extends Activity implements MusicService.Listener {
     // ---------- 导航 ----------
 
     private void showTab(int tab) {
+        if (multiSelect) {
+            exitMultiSelect();
+        }
         if (tab == TAB_SONGS && openPlaylist != null) {
             openPlaylist = null;
             rebuildDisplay();
@@ -1749,8 +1997,20 @@ public class MainActivity extends Activity implements MusicService.Listener {
                         : "共 " + songs.size() + " 首");
             }
         }
+        if (addSongsButton != null) {
+            // 系统歌单（最近播放 / 我喜欢）不能往里添加歌曲
+            addSongsButton.setVisibility(openPlaylist != null
+                    && !openPlaylistVirtual ? View.VISIBLE : View.GONE);
+        }
         if (songAdapter != null) {
             songAdapter.notifyDataSetChanged();
+        }
+        if (multiSelect) {
+            updateMultiUi();
+        }
+        if (pickerOpen) {
+            rebuildPickerSongs();
+            updatePickerUi();
         }
     }
 
@@ -1758,7 +2018,14 @@ public class MainActivity extends Activity implements MusicService.Listener {
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> parent, View view, int pos, long id) {
                 hideKeyboard();
-                playDisplayAt(pos);
+                if (pos < 0 || pos >= displaySongs.size()) {
+                    return;
+                }
+                if (multiSelect) {
+                    toggleSelect(displaySongs.get(pos), false);
+                } else {
+                    playDisplayAt(pos);
+                }
             }
         });
         list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
@@ -1767,7 +2034,11 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 if (pos < 0 || pos >= displaySongs.size()) {
                     return false;
                 }
-                showSongMenu(displaySongs.get(pos));
+                if (multiSelect) {
+                    toggleSelect(displaySongs.get(pos), false);
+                } else {
+                    showSongMenu(displaySongs.get(pos));
+                }
                 return true;
             }
         });
@@ -1799,20 +2070,34 @@ public class MainActivity extends Activity implements MusicService.Listener {
     }
 
     private class SongHolder {
+        CheckView check;
         TextView cover;
         TextView title;
         TextView artist;
         TextView duration;
+        TextView tag;
         TextView eq;
+        Button dots;
     }
 
+    /** 歌曲列表适配器：歌曲页 / 歌单详情共用一份，选歌页单独一份。 */
     private class SongAdapter extends BaseAdapter {
+        private final boolean pickerSource;
+
+        SongAdapter(boolean pickerSource) {
+            this.pickerSource = pickerSource;
+        }
+
+        private List<Song> sourceSongs() {
+            return pickerSource ? pickerSongs : displaySongs;
+        }
+
         public int getCount() {
-            return displaySongs.size();
+            return sourceSongs().size();
         }
 
         public Object getItem(int position) {
-            return displaySongs.get(position);
+            return sourceSongs().get(position);
         }
 
         public long getItemId(int position) {
@@ -1828,6 +2113,11 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(12), dp(8), dp(6), dp(8));
                 holder = new SongHolder();
+                holder.check = new CheckView(MainActivity.this, dp(24));
+                LinearLayout.LayoutParams checkParams =
+                        new LinearLayout.LayoutParams(dp(24), dp(24));
+                checkParams.setMargins(0, 0, dp(10), 0);
+                row.addView(holder.check, checkParams);
                 holder.cover = makeCover(45, 18);
                 row.addView(holder.cover);
                 LinearLayout texts = new LinearLayout(MainActivity.this);
@@ -1847,10 +2137,18 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 row.addView(holder.eq);
                 holder.duration = makeText("", 12, COLOR_FAINT);
                 row.addView(holder.duration);
-                Button dots = makeIconButton("···", 16);
-                dots.setFocusable(false);
-                dots.setTag(holder);
-                dots.setOnClickListener(new View.OnClickListener() {
+                holder.tag = makeText("已添加", 11, COLOR_FAINT);
+                GradientDrawable tagBorder = new GradientDrawable();
+                tagBorder.setColor(Color.TRANSPARENT);
+                tagBorder.setCornerRadius(dp(9));
+                tagBorder.setStroke(dp(1), 0xFF444444);
+                holder.tag.setBackgroundDrawable(tagBorder);
+                holder.tag.setPadding(dp(7), dp(2), dp(7), dp(2));
+                row.addView(holder.tag);
+                holder.dots = makeIconButton("···", 16);
+                holder.dots.setFocusable(false);
+                holder.dots.setTag(holder);
+                holder.dots.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) {
                         SongHolder h = (SongHolder) v.getTag();
                         if (h.title.getTag() instanceof Song) {
@@ -1858,34 +2156,340 @@ public class MainActivity extends Activity implements MusicService.Listener {
                         }
                     }
                 });
-                row.addView(dots);
+                row.addView(holder.dots);
                 row.setTag(holder);
             } else {
                 row = (LinearLayout) convertView;
                 holder = (SongHolder) row.getTag();
             }
-            Song song = displaySongs.get(position);
+            final Song song = sourceSongs().get(position);
             holder.title.setTag(song);
             final int pos = position;
             row.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     hideKeyboard();
-                    playDisplayAt(pos);
+                    if (pickerSource) {
+                        toggleSelect(song, true);
+                    } else if (multiSelect) {
+                        toggleSelect(song, false);
+                    } else {
+                        playDisplayAt(pos);
+                    }
                 }
             });
+            boolean selecting = pickerSource || multiSelect;
+            boolean alreadyAdded = pickerSource && openPlaylist != null
+                    && openPlaylist.paths.contains(song.path);
+            boolean selected = selectedPaths.contains(song.path);
+            holder.check.setVisibility(selecting ? View.VISIBLE : View.GONE);
+            holder.check.setState(alreadyAdded ? CheckView.STATE_DONE
+                    : selected ? CheckView.STATE_SELECTED
+                    : CheckView.STATE_UNSELECTED);
+            holder.tag.setVisibility(alreadyAdded ? View.VISIBLE : View.GONE);
+            holder.duration.setVisibility(
+                    alreadyAdded ? View.GONE : View.VISIBLE);
+            holder.dots.setVisibility(selecting ? View.GONE : View.VISIBLE);
             boolean isCurrent = service != null
                     && service.getCurrentSong() != null
                     && song.path.equals(service.getCurrentSong().path);
             styleCover(holder.cover, song, 8);
             holder.title.setText(song.title);
-            holder.title.setTextColor(isCurrent ? COLOR_ACCENT : COLOR_TEXT);
+            holder.title.setTextColor(alreadyAdded ? COLOR_FAINT
+                    : isCurrent && !selecting ? COLOR_ACCENT : COLOR_TEXT);
             holder.artist.setText(song.displayArtist());
-            holder.eq.setVisibility(isCurrent ? View.VISIBLE : View.INVISIBLE);
+            holder.artist.setTextColor(alreadyAdded ? COLOR_FAINT : COLOR_SUB);
+            holder.eq.setVisibility(isCurrent && !selecting
+                    ? View.VISIBLE : View.INVISIBLE);
             holder.duration.setText(song.durationMs > 0
                     ? formatTime(song.durationMs) : "");
-            row.setBackgroundColor(isCurrent ? COLOR_SURFACE : COLOR_BG);
+            row.setBackgroundColor(selecting && selected && !alreadyAdded
+                    ? COLOR_SURFACE
+                    : isCurrent && !selecting ? COLOR_SURFACE : COLOR_BG);
             return row;
         }
+    }
+
+    // ---------- 多选批量加入歌单 / 添加歌曲选歌页 ----------
+
+    private void enterMultiSelect(Song preselect) {
+        if (displaySongs.size() == 0) {
+            toast(openPlaylist != null
+                    ? "这个歌单还没有歌曲" : "还没有歌曲，先扫描一下");
+            return;
+        }
+        multiSelect = true;
+        selectedPaths.clear();
+        if (preselect != null) {
+            selectedPaths.add(preselect.path);
+        }
+        hideKeyboard();
+        if (searchBar != null) {
+            // 保留搜索过滤结果，只收起搜索框腾地方
+            searchBar.setVisibility(View.GONE);
+        }
+        updateMultiUi();
+    }
+
+    private void exitMultiSelect() {
+        if (!multiSelect) {
+            return;
+        }
+        multiSelect = false;
+        selectedPaths.clear();
+        if (searchBar != null) {
+            searchBar.setVisibility(searchOpen ? View.VISIBLE : View.GONE);
+        }
+        updateMultiUi();
+    }
+
+    private void updateMultiUi() {
+        if (songsNormalBar == null || multiActionBar == null) {
+            return;
+        }
+        songsNormalBar.setVisibility(multiSelect ? View.GONE : View.VISIBLE);
+        songsMultiBar.layout.setVisibility(
+                multiSelect ? View.VISIBLE : View.GONE);
+        detailNormalBar.setVisibility(multiSelect ? View.GONE : View.VISIBLE);
+        detailMultiBar.layout.setVisibility(
+                multiSelect ? View.VISIBLE : View.GONE);
+        multiActionBar.setVisibility(multiSelect ? View.VISIBLE : View.GONE);
+        miniBarView.setVisibility(multiSelect ? View.GONE : View.VISIBLE);
+        tabBarView.setVisibility(multiSelect ? View.GONE : View.VISIBLE);
+        String countText = "已选 " + selectedPaths.size() + " 首";
+        songsMultiBar.count.setText(countText);
+        detailMultiBar.count.setText(countText);
+        boolean all = displaySongs.size() > 0;
+        for (int i = 0; i < displaySongs.size(); i++) {
+            if (!selectedPaths.contains(displaySongs.get(i).path)) {
+                all = false;
+                break;
+            }
+        }
+        String allText = all ? "取消全选" : "全选";
+        songsMultiBar.all.setText(allText);
+        detailMultiBar.all.setText(allText);
+        multiAddButton.setText(selectedPaths.size() > 0
+                ? "加入歌单（" + selectedPaths.size() + " 首）" : "加入歌单");
+        stylePrimaryButton(multiAddButton, selectedPaths.size() > 0);
+        if (songAdapter != null) {
+            songAdapter.notifyDataSetChanged();
+        }
+    }
+
+    private void toggleSelect(Song song, boolean picker) {
+        if (picker && openPlaylist != null
+                && openPlaylist.paths.contains(song.path)) {
+            return;
+        }
+        if (selectedPaths.contains(song.path)) {
+            selectedPaths.remove(song.path);
+        } else {
+            selectedPaths.add(song.path);
+        }
+        if (picker) {
+            updatePickerUi();
+        } else {
+            updateMultiUi();
+        }
+    }
+
+    /** 全选 / 取消全选当前列表（搜索结果只选搜索到的；选歌页跳过已添加的）。 */
+    private void toggleSelectAll(boolean picker) {
+        List<Song> pool = new ArrayList<Song>();
+        List<Song> source = picker ? pickerSongs : displaySongs;
+        for (int i = 0; i < source.size(); i++) {
+            Song song = source.get(i);
+            if (picker && openPlaylist != null
+                    && openPlaylist.paths.contains(song.path)) {
+                continue;
+            }
+            pool.add(song);
+        }
+        boolean all = pool.size() > 0;
+        for (int i = 0; i < pool.size(); i++) {
+            if (!selectedPaths.contains(pool.get(i).path)) {
+                all = false;
+                break;
+            }
+        }
+        for (int i = 0; i < pool.size(); i++) {
+            if (all) {
+                selectedPaths.remove(pool.get(i).path);
+            } else {
+                selectedPaths.add(pool.get(i).path);
+            }
+        }
+        if (picker) {
+            updatePickerUi();
+        } else {
+            updateMultiUi();
+        }
+    }
+
+    /** 已选歌曲按当前列表顺序排列，加入歌单后顺序不乱。 */
+    private List<Song> selectedSongsInOrder(List<Song> source) {
+        List<Song> result = new ArrayList<Song>();
+        for (int i = 0; i < source.size(); i++) {
+            if (selectedPaths.contains(source.get(i).path)) {
+                result.add(source.get(i));
+            }
+        }
+        return result;
+    }
+
+    /** 批量加入歌单，重复的跳过。返回 {新增数, 跳过数}。 */
+    private int[] addSongsToPlaylist(PlaylistStore.Playlist playlist,
+                                     List<Song> toAdd) {
+        int added = 0;
+        int skipped = 0;
+        for (int i = 0; i < toAdd.size(); i++) {
+            if (playlist.paths.contains(toAdd.get(i).path)) {
+                skipped++;
+            } else {
+                playlist.paths.add(toAdd.get(i).path);
+                added++;
+            }
+        }
+        return new int[]{added, skipped};
+    }
+
+    private void showBatchAddToPlaylistDialog() {
+        if (selectedPaths.size() == 0) {
+            return;
+        }
+        final List<Song> toAdd = selectedSongsInOrder(displaySongs);
+        final List<PlaylistStore.Playlist> targets =
+                new ArrayList<PlaylistStore.Playlist>();
+        for (int i = 0; i < playlists.size(); i++) {
+            // 从某个歌单里多选时，目标列表不出现当前歌单本身
+            if (openPlaylist != null && !openPlaylistVirtual
+                    && playlists.get(i) == openPlaylist) {
+                continue;
+            }
+            targets.add(playlists.get(i));
+        }
+        String[] items = new String[targets.size() + 1];
+        for (int i = 0; i < targets.size(); i++) {
+            PlaylistStore.Playlist p = targets.get(i);
+            int overlap = 0;
+            for (int j = 0; j < toAdd.size(); j++) {
+                if (p.paths.contains(toAdd.get(j).path)) {
+                    overlap++;
+                }
+            }
+            items[i] = p.name + " · " + countExisting(p.paths) + " 首"
+                    + (overlap > 0 ? "（" + overlap + " 首已在里面）" : "");
+        }
+        items[targets.size()] = "＋ 新建歌单并加入";
+        new AlertDialog.Builder(this)
+                .setTitle("加入歌单（已选 " + toAdd.size() + " 首）")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == targets.size()) {
+                            showCreatePlaylistDialog(toAdd);
+                            return;
+                        }
+                        PlaylistStore.Playlist p = targets.get(which);
+                        int[] result = addSongsToPlaylist(p, toAdd);
+                        savePlaylists();
+                        exitMultiSelect();
+                        if (result[0] > 0) {
+                            toast("已加入「" + p.name + "」：新增 "
+                                    + result[0] + " 首"
+                                    + (result[1] > 0
+                                            ? "，跳过已有的 " + result[1] + " 首"
+                                            : ""));
+                        } else {
+                            toast("选中的歌已经都在「" + p.name
+                                    + "」里了，没有重复添加");
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private void openPicker() {
+        if (openPlaylist == null || openPlaylistVirtual) {
+            return;
+        }
+        if (songs.size() == 0) {
+            toast("还没有歌曲，先扫描一下");
+            return;
+        }
+        pickerOpen = true;
+        selectedPaths.clear();
+        pickerQuery = "";
+        if (pickerSearchView.getText().length() > 0) {
+            pickerSearchView.setText("");
+        }
+        pickerTitleView.setText("添加到「" + openPlaylist.name + "」");
+        rebuildPickerSongs();
+        pickerPage.setVisibility(View.VISIBLE);
+        updatePickerUi();
+    }
+
+    private void closePicker() {
+        if (!pickerOpen) {
+            return;
+        }
+        pickerOpen = false;
+        selectedPaths.clear();
+        pickerPage.setVisibility(View.GONE);
+        hideKeyboard();
+    }
+
+    private void rebuildPickerSongs() {
+        pickerSongs.clear();
+        for (int i = 0; i < songs.size(); i++) {
+            Song s = songs.get(i);
+            if (pickerQuery.length() == 0
+                    || s.title.toLowerCase().indexOf(pickerQuery) >= 0
+                    || s.artist.toLowerCase().indexOf(pickerQuery) >= 0) {
+                pickerSongs.add(s);
+            }
+        }
+    }
+
+    private void updatePickerUi() {
+        if (pickerAllButton == null || pickerAddButton == null) {
+            return;
+        }
+        boolean all = false;
+        boolean hasSelectable = false;
+        boolean allSelected = true;
+        for (int i = 0; i < pickerSongs.size(); i++) {
+            Song song = pickerSongs.get(i);
+            if (openPlaylist != null
+                    && openPlaylist.paths.contains(song.path)) {
+                continue;
+            }
+            hasSelectable = true;
+            if (!selectedPaths.contains(song.path)) {
+                allSelected = false;
+            }
+        }
+        all = hasSelectable && allSelected;
+        pickerAllButton.setText(all ? "取消全选" : "全选");
+        String name = openPlaylist != null ? openPlaylist.name : "歌单";
+        pickerAddButton.setText(selectedPaths.size() > 0
+                ? "加入「" + name + "」（" + selectedPaths.size() + " 首）"
+                : "加入「" + name + "」");
+        stylePrimaryButton(pickerAddButton, selectedPaths.size() > 0);
+        if (pickerAdapter != null) {
+            pickerAdapter.notifyDataSetChanged();
+        }
+    }
+
+    private void confirmPickerAdd() {
+        if (openPlaylist == null || selectedPaths.size() == 0) {
+            return;
+        }
+        List<Song> toAdd = selectedSongsInOrder(songs);
+        int[] result = addSongsToPlaylist(openPlaylist, toAdd);
+        String name = openPlaylist.name;
+        savePlaylists();
+        closePicker();
+        toast("已加入「" + name + "」：新增 " + result[0] + " 首");
     }
 
     // ---------- 歌单 / 收藏 / 最近 ----------
@@ -1956,7 +2560,8 @@ public class MainActivity extends Activity implements MusicService.Listener {
         rebuildDisplay();
         showTab(currentTab);
         if (displaySongs.size() == 0) {
-            toast("这个歌单还是空的，长按歌曲添加到歌单");
+            toast(virtual ? "这里还没有歌曲"
+                    : "这个歌单还是空的，点「添加歌曲」批量加歌");
         }
     }
 
@@ -2050,7 +2655,7 @@ public class MainActivity extends Activity implements MusicService.Listener {
         return null;
     }
 
-    private void showCreatePlaylistDialog(final Song songToAdd) {
+    private void showCreatePlaylistDialog(final List<Song> songsToAdd) {
         final EditText input = new EditText(this);
         input.setHint("歌单名称，如：开车听");
         input.setSingleLine(true);
@@ -2071,11 +2676,20 @@ public class MainActivity extends Activity implements MusicService.Listener {
                         PlaylistStore.Playlist playlist =
                                 new PlaylistStore.Playlist(name);
                         playlists.add(playlist);
-                        if (songToAdd != null) {
-                            playlist.paths.add(songToAdd.path);
-                            toast("已添加到歌单「" + name + "」");
+                        if (songsToAdd != null && songsToAdd.size() > 0) {
+                            addSongsToPlaylist(playlist, songsToAdd);
                         }
                         savePlaylists();
+                        if (songsToAdd != null && songsToAdd.size() > 0) {
+                            // 从多选进来新建的，建完退出多选（只选 1 首也一样）
+                            exitMultiSelect();
+                            if (songsToAdd.size() == 1) {
+                                toast("已添加到歌单「" + name + "」");
+                            } else {
+                                toast("已新建「" + name + "」并加入 "
+                                        + songsToAdd.size() + " 首");
+                            }
+                        }
                     }
                 })
                 .setNegativeButton("取消", null)
@@ -2094,7 +2708,9 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 .setItems(items, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dialog, int which) {
                         if (which == playlists.size()) {
-                            showCreatePlaylistDialog(song);
+                            List<Song> one = new ArrayList<Song>();
+                            one.add(song);
+                            showCreatePlaylistDialog(one);
                             return;
                         }
                         PlaylistStore.Playlist p = playlists.get(which);
@@ -2115,23 +2731,35 @@ public class MainActivity extends Activity implements MusicService.Listener {
                 && openPlaylist.paths.contains(song.path);
         final boolean isFavorite = favorites.contains(song.path);
         List<String> items = new ArrayList<String>();
+        final List<Integer> actions = new ArrayList<Integer>();
         items.add("添加到歌单…");
+        actions.add(0);
+        // 正在播放页没有列表可勾，只在歌曲页 / 歌单详情的菜单里给批量选择
+        if (!nowPlayingOpen && !multiSelect && !pickerOpen) {
+            items.add("批量选择");
+            actions.add(1);
+        }
         items.add(isFavorite ? "取消喜欢" : "我喜欢");
+        actions.add(2);
         if (inOpenPlaylist && !openPlaylistVirtual) {
             items.add("从当前歌单移除");
+            actions.add(3);
         }
         items.add("歌曲信息");
+        actions.add(4);
         new AlertDialog.Builder(this)
                 .setTitle(song.title)
                 .setItems(items.toArray(new String[items.size()]),
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface dialog, int which) {
-                                if (which == 0) {
+                                int action = actions.get(which);
+                                if (action == 0) {
                                     showAddToPlaylistDialog(song);
-                                } else if (which == 1) {
+                                } else if (action == 1) {
+                                    enterMultiSelect(song);
+                                } else if (action == 2) {
                                     toggleFavorite(song);
-                                } else if (inOpenPlaylist && !openPlaylistVirtual
-                                        && which == 2) {
+                                } else if (action == 3) {
                                     openPlaylist.paths.remove(song.path);
                                     savePlaylists();
                                     toast("已从歌单移除（文件还在内存卡里）");
@@ -2517,6 +3145,57 @@ public class MainActivity extends Activity implements MusicService.Listener {
                         Toast.LENGTH_LONG).show();
             }
         });
+    }
+
+    // ---------- 自绘勾选圈（不依赖字体字形，老字体没有对勾符号） ----------
+
+    private class CheckView extends View {
+        static final int STATE_UNSELECTED = 0;
+        static final int STATE_SELECTED = 1;
+        static final int STATE_DONE = 2;
+
+        private int state = STATE_UNSELECTED;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        CheckView(Context context, int sizePx) {
+            super(context);
+            setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
+        }
+
+        void setState(int state) {
+            if (this.state != state) {
+                this.state = state;
+                invalidate();
+            }
+        }
+
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float r = Math.min(getWidth(), getHeight()) / 2f - dp(1);
+            if (state == STATE_UNSELECTED) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(Math.max(2f, r * 0.16f));
+                paint.setColor(0xFF666666);
+                canvas.drawCircle(cx, cy, r - paint.getStrokeWidth() / 2f,
+                        paint);
+                return;
+            }
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(state == STATE_SELECTED
+                    ? COLOR_ACCENT : 0xFF555555);
+            canvas.drawCircle(cx, cy, r, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, r * 0.22f));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(COLOR_BG);
+            Path check = new Path();
+            check.moveTo(cx - r * 0.45f, cy + r * 0.02f);
+            check.lineTo(cx - r * 0.12f, cy + r * 0.38f);
+            check.lineTo(cx + r * 0.48f, cy - r * 0.36f);
+            canvas.drawPath(check, paint);
+        }
     }
 
     // ---------- 自绘播放/切歌按钮（不依赖字体字形） ----------

@@ -7,7 +7,7 @@ A minimalist local music player built for old Android 2.3.5 (API 10) phones
 UI built entirely in code, APK about 110 KB.
 
 Package: `com.kenji.simplemusic`, minSdkVersion=10, targetSdkVersion=10.
-Current version: v0.19 (versionCode 19).
+Current version: v0.20 (versionCode 20).
 
 ## Features
 
@@ -26,6 +26,13 @@ Current version: v0.19 (versionCode 19).
 - Custom playlists: create / rename / delete, play all, long-press a song
   to add it; plus Favorites and Recently Played. Search filter on the
   Songs page.
+- Batch add to playlists: tap Multi-select on the Songs page or a playlist
+  detail page (or long-press a song and choose Batch select) to check many
+  songs at once — Select all covers just the search results when searching —
+  and add them to a playlist or a new one, skipping songs already in it.
+  On a playlist detail page, Add songs lets you batch-pick from all songs
+  into the current playlist; songs already added are marked and cannot be
+  checked again.
 - Playback controls: play/pause, previous/next, seek bar, elapsed/total
   time, sequential / repeat-one / shuffle modes.
 - Lyrics: reads the same-named `.lrc` file next to the MP3, supporting
@@ -45,7 +52,7 @@ Current version: v0.19 (versionCode 19).
 
 ## Installation
 
-1. Copy the APK (e.g. `SimpleMusic-v0.19.apk`) to the phone's SD card.
+1. Copy the APK (e.g. `SimpleMusic-v0.20.apk`) to the phone's SD card.
 2. On the phone, enable "Settings → Applications → Unknown sources".
 3. Tap the APK in a file manager to install.
 
@@ -111,7 +118,7 @@ No more copying to the SD card. Connect the computer and phone to the
 same WiFi and run on the computer (Python 3 required):
 
 ```bash
-python3 tools/serve_update.py SimpleMusic-v0.19.apk 19 0.19 "release notes"
+python3 tools/serve_update.py SimpleMusic-v0.20.apk 20 0.20 "release notes"
 ```
 
 Open SimpleMusic on the phone, go to "Mine → LAN Update", enter the
